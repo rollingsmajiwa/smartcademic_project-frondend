@@ -5,21 +5,45 @@ import Sidebar from '../Sidebar';
 import TeacherDashboard from './TeacherDashboard';
 import AdminDashboard from './AdminDashboard';
 import StudentDashboard from './StudentDashboard';
+import ParentDashboard from './ParentDashboard';
 import { jwtDecode } from 'jwt-decode';
 
 function resolveTabFromPath(pathname) {
+  // Teacher tabs
   if (pathname.includes('/dashboard/teacher/reports')) return 'reports';
   if (pathname.includes('/dashboard/teacher/submissions')) return 'submissions';
   if (pathname.includes('/dashboard/teacher/revisions')) return 'revisions';
   if (pathname.includes('/dashboard/teacher/overview')) return 'overview';
+
+  // Admin tabs
+  if (pathname.includes('/dashboard/admin/fees')) return 'fees';
+  if (pathname.includes('/dashboard/admin/parents')) return 'parents';
+  if (pathname.includes('/dashboard/admin/teachers')) return 'teachers';
+  if (pathname.includes('/dashboard/admin/students')) return 'students';
+  if (pathname.includes('/dashboard/admin/classrooms')) return 'classrooms';
+  if (pathname.includes('/dashboard/admin/attendance')) return 'attendance';
+  if (pathname.includes('/dashboard/admin/overview')) return 'overview';
+
+  // Parent tabs
+  if (pathname.includes('/dashboard/parent/fees')) return 'fees';
+  if (pathname.includes('/dashboard/parent/submissions')) return 'submissions';
+  if (pathname.includes('/dashboard/parent/marks')) return 'marks';
+  if (pathname.includes('/dashboard/parent/report-card')) return 'report-card';
+  if (pathname.includes('/dashboard/parent/overview')) return 'overview';
+
   return null;
 }
 
 export default function MainDashboard() {
   const location = useLocation();
-  const [activeTab, setActiveTab] = useState('overview');
 
-  const token = localStorage.getItem('access_token');
+  // Start from the URL so the first render already shows the right tab.
+  const [activeTab, setActiveTab] = useState(
+    () => resolveTabFromPath(location.pathname) || 'overview'
+  );
+
+  const token =
+    localStorage.getItem('access_token') || localStorage.getItem('access') || '';
   let userRole = 'student';
 
   if (token) {
@@ -38,6 +62,8 @@ export default function MainDashboard() {
     displayRole = 'teacher';
   } else if (location.pathname.includes('/dashboard/admin')) {
     displayRole = 'admin';
+  } else if (location.pathname.includes('/dashboard/parent')) {
+    displayRole = 'parent';
   }
 
   useEffect(() => {
@@ -89,7 +115,7 @@ export default function MainDashboard() {
             }
           />
 
-          {/* Catch-all Teacher Routes (Overview, Submissions, Revisions, etc.) */}
+          {/* Catch-all Teacher Routes */}
           <Route
             path="teacher/*"
             element={
@@ -103,11 +129,41 @@ export default function MainDashboard() {
             }
           />
 
+          {/* Admin: AdminDashboard reads the tab from the URL itself
+              (including /fees), so one catch-all route is enough. */}
           <Route
             path="admin/*"
             element={
               <ProtectedRoute allowedRoles={['admin']}>
                 <AdminDashboard />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Dedicated Parent Fees Route */}
+          <Route
+            path="parent/fees"
+            element={
+              <ProtectedRoute allowedRoles={['parent', 'admin']}>
+                <ParentDashboard
+                  token={token}
+                  activeTab="fees"
+                  setActiveTab={setActiveTab}
+                />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Catch-all Parent Routes */}
+          <Route
+            path="parent/*"
+            element={
+              <ProtectedRoute allowedRoles={['parent', 'admin']}>
+                <ParentDashboard
+                  token={token}
+                  activeTab={activeTab}
+                  setActiveTab={setActiveTab}
+                />
               </ProtectedRoute>
             }
           />

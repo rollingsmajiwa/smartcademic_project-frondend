@@ -12,17 +12,23 @@ function authHeaders(token) {
   return headers;
 }
 
+// Turns DRF error shapes ({detail}, {error}, {field: ["msg"]}) into one readable message.
+function extractMessage(data, status) {
+  if (data && typeof data === "object") {
+    if (data.detail) return data.detail;
+    if (data.error) return data.error;
+    for (const value of Object.values(data)) {
+      if (Array.isArray(value) && value.length) return String(value[0]);
+      if (typeof value === "string" && value) return value;
+    }
+  }
+  return `Request failed (${status})`;
+}
+
 async function parseResponse(res) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const message =
-      data.detail ||
-      data.error ||
-      (typeof data === "object" && Object.keys(data).length
-        ? JSON.stringify(data)
-        : null) ||
-      `Request failed (${res.status})`;
-    throw new Error(message);
+    throw new Error(extractMessage(data, res.status));
   }
   return data;
 }
@@ -85,6 +91,18 @@ export function fetchParentSubmissions(token, { studentId } = {}) {
   return requestJson(`/api/parents/me/submissions/${qs}`, token);
 }
 
+// ---------- Parent fees (NEW) ----------
+// ParentFeesView reads ?child= (not student_id) and ?term=
+export function fetchParentFees(token, { studentId, term } = {}) {
+  const qs = buildQuery({ child: studentId, term });
+  return requestJson(`/api/parents/me/fees/${qs}`, token);
+}
+
+// payload: { child_id, fee_account_id, amount, phone_number }
+export function payParentFee(token, payload) {
+  return mutateJson("/api/parents/me/fees/pay/", token, payload);
+}
+
 // ---------- Admin parent-linking endpoints ----------
 export function fetchAdminParents(token, query = "") {
   const qs = buildQuery({ q: query });
@@ -98,4 +116,16 @@ export function searchAdminStudents(token, query = "") {
 
 export function updateParentChildren(token, parentId, payload) {
   return mutateJson(`/api/parents/admin/${parentId}/children/`, token, payload);
+}
+
+// ---------- Admin fee endpoints (NEW) ----------
+// filters: { status, term, student, classroom }
+export function fetchAdminFeePayments(token, filters = {}) {
+  const qs = buildQuery(filters);
+  return requestJson(`/api/admin/fees/payments/${qs}`, token);
+}
+
+export function fetchAdminFeeAccounts(token, filters = {}) {
+  const qs = buildQuery(filters);
+  return requestJson(`/api/admin/fees/accounts/${qs}`, token);
 }

@@ -17,54 +17,58 @@ import {
   BarChart3,
   FileCheck,
   Award,
+  Wallet,
   Menu,
   X,
 } from 'lucide-react';
+
+const roleMenus = {
+  teacher: [
+    { id: 'home', label: 'Home', icon: Home },
+    { id: 'overview', label: 'Overview Dashboard', icon: BookOpen },
+    { id: 'revisions', label: 'Revision Materials', icon: BookOpenCheck },
+    { id: 'assignments', label: 'Assignments Hub', icon: FileText },
+    { id: 'exams', label: 'Exams Manager', icon: GraduationCap },
+    { id: 'submissions', label: 'Submissions & Grading', icon: FileCheck },
+    { id: 'marks', label: 'Class Marks Grid', icon: ClipboardList },
+    { id: 'analysis', label: 'Class Analysis Report', icon: BarChart3 },
+    { id: 'analytics', label: 'Class Analytics', icon: BarChart3 },
+    { id: 'reports', label: 'Report Forms', icon: Award },
+    { id: 'attendance', label: 'Geo Attendance', icon: MapPin },
+  ],
+  student: [
+    { id: 'home', label: 'Home', icon: Home },
+    { id: 'overview', label: 'Student Overview', icon: BookOpen },
+    { id: 'materials', label: 'Revision Materials', icon: BookOpenCheck },
+    { id: 'assignments', label: 'My Assignments', icon: FileText },
+    { id: 'exams', label: 'Exams Portal', icon: GraduationCap },
+    { id: 'results', label: 'Submissions & Grades', icon: CheckCircle2 },
+  ],
+  parent: [
+    { id: 'home', label: 'Home', icon: Home },
+    { id: 'overview', label: 'Report Card', icon: Award },
+    { id: 'marks', label: 'Term & Exam Marks', icon: ClipboardList },
+    { id: 'submissions', label: 'Submissions & Feedback', icon: FileCheck },
+    { id: 'fees', label: 'School Fees', icon: Wallet },
+  ],
+  admin: [
+    { id: 'home', label: 'Home', icon: Home },
+    { id: 'overview', label: 'System Overview', icon: ShieldCheck },
+    { id: 'classrooms', label: 'Manage Classrooms', icon: Building2 },
+    { id: 'students', label: 'Manage Students', icon: Users },
+    { id: 'teachers', label: 'Manage Teachers', icon: UserCheck },
+    { id: 'parents', label: 'Manage Parents', icon: Users },
+    { id: 'fees', label: 'School Fees', icon: Wallet },
+    { id: 'attendance', label: 'Teacher Attendance', icon: MapPin },
+  ],
+};
 
 export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, onLogout }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const roleMenus = {
-    teacher: [
-      { id: 'home', label: 'Home', icon: Home },
-      { id: 'overview', label: 'Overview Dashboard', icon: BookOpen },
-      { id: 'revisions', label: 'Revision Materials', icon: BookOpenCheck },
-      { id: 'assignments', label: 'Assignments Hub', icon: FileText },
-      { id: 'exams', label: 'Exams Manager', icon: GraduationCap },
-      { id: 'submissions', label: 'Submissions & Grading', icon: FileCheck },
-      { id: 'marks', label: 'Class Marks Grid', icon: ClipboardList },
-      { id: 'analysis', label: 'Class Analysis Report', icon: BarChart3 },
-      { id: 'analytics', label: 'Class Analytics', icon: BarChart3 },
-      { id: 'reports', label: 'Report Forms', icon: Award },
-      { id: 'attendance', label: 'Geo Attendance', icon: MapPin },
-    ],
-    student: [
-      { id: 'home', label: 'Home', icon: Home },
-      { id: 'overview', label: 'Student Overview', icon: BookOpen },
-      { id: 'materials', label: 'Revision Materials', icon: BookOpenCheck },
-      { id: 'assignments', label: 'My Assignments', icon: FileText },
-      { id: 'exams', label: 'Exams Portal', icon: GraduationCap },
-      { id: 'results', label: 'Submissions & Grades', icon: CheckCircle2 },
-    ],
-    parent: [
-      { id: 'home', label: 'Home', icon: Home },
-      { id: 'overview', label: 'Report Card', icon: Award },
-      { id: 'marks', label: 'Term & Exam Marks', icon: ClipboardList },
-      { id: 'submissions', label: 'Submissions & Feedback', icon: FileCheck },
-    ],
-    admin: [
-      { id: 'home', label: 'Home', icon: Home },
-      { id: 'overview', label: 'System Overview', icon: ShieldCheck },
-      { id: 'classrooms', label: 'Manage Classrooms', icon: Building2 },
-      { id: 'students', label: 'Manage Students', icon: Users },
-      { id: 'teachers', label: 'Manage Teachers', icon: UserCheck },
-      { id: 'parents', label: 'Manage Parents', icon: Users },
-      { id: 'attendance', label: 'Teacher Attendance', icon: MapPin },
-    ],
-  };
-
+  // Keep the active tab in sync with the URL, and redirect bare /dashboard/<role> to overview.
   useEffect(() => {
     const pathSegments = location.pathname.split('/');
     const currentSubRoute = pathSegments[3];
@@ -82,10 +86,12 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
     }
   }, [location.pathname, userRole, navigate, setActiveTab]);
 
+  // Close the mobile drawer whenever the route changes.
   useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname]);
 
+  // Lock body scroll and allow Escape to close while the drawer is open.
   useEffect(() => {
     if (!mobileOpen) return undefined;
     const previousOverflow = document.body.style.overflow;
@@ -100,6 +106,7 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
     };
   }, [mobileOpen]);
 
+  // Close the drawer when the viewport grows to desktop width.
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1024px)');
     const onChange = (e) => {
@@ -210,7 +217,10 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
           <nav className="space-y-1">
             {menuItems.map((tab) => {
               const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
+              // The parent "Report Card" item lives at both /overview and /report-card.
+              const isActive =
+                activeTab === tab.id ||
+                (userRole === 'parent' && tab.id === 'overview' && activeTab === 'report-card');
               return (
                 <button
                   key={tab.id}

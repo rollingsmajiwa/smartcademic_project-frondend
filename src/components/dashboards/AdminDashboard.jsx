@@ -7,12 +7,13 @@ import * as pdfjsLib from 'pdfjs-dist';
 // (check node_modules/pdfjs-dist/build/ for the exact name).
 import pdfWorkerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { usePagination, Pagination } from './Pagination';
-import { fetchAdminParents } from './parentPortal';
-import AdminParentLinks from '../admin/AdminParentLinks'
+import { fetchAdminParents, fetchAdminFeePayments } from './parentPortal';
+import AdminParentLinks from '../admin/AdminParentLinks';
 
 const API_ORIGIN = import.meta.env.VITE_API_URL || 'https://smartcademic-project.onrender.com';
 const EMAIL_REGEX = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const BULK_BATCH_SIZE = 10;
+const FEE_POLL_MS = 30000;
 
 // ---------- Shared class strings ----------
 const thClass =
@@ -32,6 +33,12 @@ const deleteBtnClass =
 // Single place that reads the JWT, so every request and child component agrees.
 const getAccessToken = () =>
   localStorage.getItem('access_token') || localStorage.getItem('access') || '';
+
+const formatKes = (v) =>
+  Number(v || 0).toLocaleString('en-KE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 
 async function extractEmailsFromPdf(file) {
   const arrayBuffer = await file.arrayBuffer();
@@ -67,6 +74,7 @@ export default function AdminDashboard() {
     if (path.includes('/attendance')) return 'attendance';
     if (path.includes('/submissions')) return 'submissions';
     if (path.includes('/parents')) return 'parents';
+    if (path.includes('/fees')) return 'fees';
     return 'overview';
   };
 
@@ -83,10 +91,35 @@ export default function AdminDashboard() {
   const [parentsCount, setParentsCount] = useState(0);
   const [loading, setLoading] = useState(false);
 
+  // Fees
+  const [feePayments, setFeePayments] = useState([]);
+  const [feeStatusFilter, setFeeStatusFilter] = useState('ALL');
+  const [feesError, setFeesError] = useState('');
+
   // ---------- Pagination ----------
   const teacherPager = usePagination(teachers, 10);
   const studentPager = usePagination(students, 10);
   const classroomPager = usePagination(classrooms, 10);
+
+  const feeTotals = useMemo(() => {
+    const completed = feePayments.filter((p) => p.status === 'COMPLETED');
+    return {
+      collected: completed.reduce((sum, p) => sum + Number(p.amount || 0), 0),
+      completedCount: completed.length,
+      pendingCount: feePayments.filter((p) => p.status === 'PENDING').length,
+      failedCount: feePayments.filter((p) => p.status === 'FAILED').length,
+    };
+  }, [feePayments]);
+
+  const filteredFeePayments = useMemo(
+    () =>
+      feeStatusFilter === 'ALL'
+        ? feePayments
+        : feePayments.filter((p) => p.status === feeStatusFilter),
+    [feePayments, feeStatusFilter]
+  );
+
+  const feePager = usePagination(filteredFeePayments, 10);
 
   // Map auth users by id and email to check `is_active` and `is_admin_approved`
   const accountLookup = useMemo(() => {
@@ -292,9 +325,30 @@ export default function AdminDashboard() {
       });
   };
 
+  // Fee payments are fetched on their own so polling never re-runs the heavier
+  // calls above (the attendance endpoint writes records on every request).
+  const fetchFeePayments = async () => {
+    const token = getAccessToken();
+    if (!token) return;
+    try {
+      const data = await fetchAdminFeePayments(token);
+      setFeePayments(Array.isArray(data) ? data : data.results || []);
+      setFeesError('');
+    } catch (err) {
+      setFeesError(err.message || 'Failed to load fee payments.');
+    }
+  };
+
   useEffect(() => {
     fetchAdminData();
     fetchParentsCount();
+    fetchFeePayments();
+
+    // While viewing fees, refresh only the payments so pending M-Pesa
+    // payments flip to completed without re-fetching everything else.
+    if (activeTab !== 'fees') return undefined;
+    const id = setInterval(fetchFeePayments, FEE_POLL_MS);
+    return () => clearInterval(id);
   }, [activeTab, location.pathname]);
 
   const parsedBulkEmails = useMemo(() => {
@@ -440,6 +494,20 @@ export default function AdminDashboard() {
       console.error('Approval failed:', err.response?.data || err);
       alert(err.response?.data?.error || 'Failed to approve user account.');
     }
+  };
+
+  const openInviteModal = (role) => {
+    if (role) {
+      setInviteRole(role);
+      setInviteMode('single');
+    }
+    setInviteError('');
+    setInviteMessage('');
+    setInviteLink('');
+    setSingleEmailError('');
+    setBulkResult(null);
+    setPdfFileName('');
+    setShowInviteModal(true);
   };
 
   const handleSendInvite = async (e) => {
@@ -671,21 +739,13 @@ export default function AdminDashboard() {
             SmartAcademic Management Portal
           </h1>
           <p className="text-xs mt-1 text-[#10002b]/70">
-            Invite users individually or via PDF batch upload, review activated profiles, and monitor
-            weekly teacher attendance.
+            Invite users individually or via PDF batch upload, review activated profiles, track
+            school fee payments, and monitor weekly teacher attendance.
           </p>
         </div>
         <button
           type="button"
-          onClick={() => {
-            setInviteError('');
-            setInviteMessage('');
-            setInviteLink('');
-            setSingleEmailError('');
-            setBulkResult(null);
-            setPdfFileName('');
-            setShowInviteModal(true);
-          }}
+          onClick={() => openInviteModal()}
           className="w-full md:w-auto shrink-0 py-2.5 px-5 rounded-xl text-xs font-extrabold bg-[#10002b] text-white hover:bg-[#c77dff] hover:text-[#10002b] transition-all cursor-pointer shadow-md"
         >
           Send User Invitation
@@ -730,7 +790,7 @@ export default function AdminDashboard() {
       {/* OVERVIEW TAB */}
       {activeTab === 'overview' && (
         <div className="space-y-6 w-full">
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4 w-full">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-4 w-full">
             {[
               { label: 'Teachers', value: teachers.length, to: '/dashboard/admin/teachers' },
               { label: 'Students', value: students.length, to: '/dashboard/admin/students' },
@@ -741,6 +801,11 @@ export default function AdminDashboard() {
                 to: '/dashboard/admin/attendance',
               },
               { label: 'Parents', value: parentsCount, to: '/dashboard/admin/parents' },
+              {
+                label: 'Fees Collected (KES)',
+                value: formatKes(feeTotals.collected),
+                to: '/dashboard/admin/fees',
+              },
             ].map((card) => (
               <div
                 key={card.label}
@@ -975,21 +1040,7 @@ export default function AdminDashboard() {
                 admission number or learner search.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setInviteRole('parent');
-                setInviteMode('single');
-                setInviteError('');
-                setInviteMessage('');
-                setInviteLink('');
-                setSingleEmailError('');
-                setBulkResult(null);
-                setPdfFileName('');
-                setShowInviteModal(true);
-              }}
-              className={addBtnClass}
-            >
+            <button type="button" onClick={() => openInviteModal('parent')} className={addBtnClass}>
               Invite Parent
             </button>
           </div>
@@ -1072,6 +1123,134 @@ export default function AdminDashboard() {
             </table>
           </div>
           <Pagination pager={classroomPager} />
+        </div>
+      )}
+
+      {/* FEES TAB */}
+      {activeTab === 'fees' && (
+        <div className="w-full space-y-6">
+          <div className="flex flex-wrap justify-between items-end gap-3">
+            <div>
+              <h2 className="text-base sm:text-lg font-extrabold text-[#10002b]">Fee Payments</h2>
+              <p className="text-xs text-[#10002b]/70 mt-0.5">
+                All payments made by parents, including M-Pesa STK pushes. Refreshes every 30 seconds.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={fetchFeePayments} className={addBtnClass}>
+                Refresh
+              </button>
+              <select
+                value={feeStatusFilter}
+                onChange={(e) => setFeeStatusFilter(e.target.value)}
+                aria-label="Filter by payment status"
+                className="px-3 py-2 text-xs rounded-xl border border-[#c77dff] bg-white text-[#10002b] font-bold cursor-pointer"
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="COMPLETED">Completed</option>
+                <option value="PENDING">Pending</option>
+                <option value="FAILED">Failed</option>
+              </select>
+            </div>
+          </div>
+
+          {feesError && (
+            <div className="p-3 bg-red-50 border border-red-200 text-red-600 text-xs font-bold rounded-xl break-words">
+              Could not load fee payments: {feesError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className={`${cardClass} p-4`} style={{ backgroundColor: 'var(--sa-surface)' }}>
+              <p className="text-xs font-bold uppercase text-[#10002b]">Total Collected</p>
+              <p className="text-xl font-extrabold text-emerald-700 mt-1">
+                KES {formatKes(feeTotals.collected)}
+              </p>
+            </div>
+            <div className={`${cardClass} p-4`} style={{ backgroundColor: 'var(--sa-surface)' }}>
+              <p className="text-xs font-bold uppercase text-[#10002b]">Completed</p>
+              <p className="text-xl font-extrabold text-[#10002b] mt-1">
+                {feeTotals.completedCount}
+              </p>
+            </div>
+            <div className={`${cardClass} p-4`} style={{ backgroundColor: 'var(--sa-surface)' }}>
+              <p className="text-xs font-bold uppercase text-[#10002b]">Pending</p>
+              <p className="text-xl font-extrabold text-amber-700 mt-1">{feeTotals.pendingCount}</p>
+            </div>
+            <div className={`${cardClass} p-4`} style={{ backgroundColor: 'var(--sa-surface)' }}>
+              <p className="text-xs font-bold uppercase text-[#10002b]">Failed</p>
+              <p className="text-xl font-extrabold text-red-700 mt-1">{feeTotals.failedCount}</p>
+            </div>
+          </div>
+
+          <div className={tableWrapperClass} style={{ backgroundColor: 'var(--sa-surface)' }}>
+            <table className="sa-table w-full text-left text-xs min-w-[1100px]">
+              <thead>
+                <tr>
+                  <th className={thClass}>Reference</th>
+                  <th className={thClass}>Student</th>
+                  <th className={thClass}>Adm No.</th>
+                  <th className={thClass}>Class</th>
+                  <th className={thClass}>Term</th>
+                  <th className={thClass}>Method</th>
+                  <th className={thClass}>Phone</th>
+                  <th className={thClass}>Paid By</th>
+                  <th className={thClass}>Amount</th>
+                  <th className={thClass}>Status</th>
+                  <th className={thClass}>Date</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#c77dff]/40">
+                {filteredFeePayments.length === 0 ? (
+                  <tr>
+                    <td colSpan="11" className="p-6 text-center text-[#10002b]/70 bg-white">
+                      No fee payments found.
+                    </td>
+                  </tr>
+                ) : (
+                  feePager.pageItems.map((p) => (
+                    <tr key={p.id} className="bg-white hover:bg-[#c77dff]/10 transition-colors">
+                      <td className="p-4 font-mono font-bold text-[#10002b] whitespace-nowrap">
+                        {p.reference_code}
+                      </td>
+                      <td className="p-4 font-bold text-[#10002b]">{p.student_name}</td>
+                      <td className="p-4 font-mono text-[#10002b]">{p.admission_number}</td>
+                      <td className="p-4 text-[#10002b] whitespace-nowrap">
+                        {p.classroom_name || '-'}
+                      </td>
+                      <td className="p-4 text-[#10002b] whitespace-nowrap">{p.term}</td>
+                      <td className="p-4 text-[#10002b]">{p.method_display || p.method}</td>
+                      <td className="p-4 font-mono text-[#10002b]">{p.payer_phone || '-'}</td>
+                      <td className="p-4 text-[#10002b]">{p.parent_name || '-'}</td>
+                      <td className="p-4 font-bold text-[#5a189a] whitespace-nowrap">
+                        KES {formatKes(p.amount)}
+                      </td>
+                      <td className="p-4">
+                        <span
+                          className={`inline-block whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-extrabold border ${
+                            p.status === 'COMPLETED'
+                              ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                              : p.status === 'PENDING'
+                              ? 'bg-amber-100 text-amber-800 border-amber-300'
+                              : 'bg-red-100 text-red-800 border-red-300'
+                          }`}
+                        >
+                          {p.status_display || p.status}
+                        </span>
+                      </td>
+                      <td className="p-4 font-mono text-[#10002b]/80 whitespace-nowrap">
+                        {p.paid_at ? new Date(p.paid_at).toLocaleString() : '-'}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+          <Pagination pager={feePager} />
+          <p className="text-[11px] text-[#10002b]/60 sm:hidden">
+            Swipe the table sideways to see all columns.
+          </p>
         </div>
       )}
 
