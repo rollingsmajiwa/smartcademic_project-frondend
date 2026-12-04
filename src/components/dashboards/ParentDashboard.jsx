@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   fetchParentChildren,
@@ -57,10 +57,12 @@ export default function ParentDashboard({
   const [marks, setMarks] = useState([]);
   const [submissions, setSubmissions] = useState({ assignments: [], exams: [] });
   const [feesData, setFeesData] = useState(null);
+  
 
   const [loadingChildren, setLoadingChildren] = useState(true);
   const [loadingData, setLoadingData] = useState(false);
   const [error, setError] = useState("");
+
 
   const handleTabChange = (tabId) => {
     if (typeof propSetTab === "function") {
@@ -510,6 +512,7 @@ function FeesPanel({
   const [submitting, setSubmitting] = useState(false);
   const [payMessage, setPayMessage] = useState("");
   const [payError, setPayError] = useState("");
+  const sendingRef = useRef(false);
 
   useEffect(() => {
     if (parentProfile?.phone_number && !phone) {
@@ -548,8 +551,8 @@ function FeesPanel({
 
   async function handlePaySubmit(e) {
     e.preventDefault();
-    if (!child || !activeAccount) return;
-
+    if (!child || !activeAccount || sendingRef.current) return;
+    sendingRef.current = true;
     setSubmitting(true);
     setPayMessage("");
     setPayError("");
@@ -569,10 +572,11 @@ function FeesPanel({
         await onPaymentInitiated();
       }
     } catch (err) {
-      setPayError(err.message || "Unable to initiate M-Pesa payment.");
-    } finally {
-      setSubmitting(false);
-    }
+    setPayError(err.message || "Unable to initiate M-Pesa payment.");
+  } finally {
+    sendingRef.current = false;
+    setSubmitting(false);
+  }
   }
 
   if (!feesData || accounts.length === 0 || !activeAccount) {
@@ -615,16 +619,14 @@ function FeesPanel({
 
         <div className="p-4 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff]">
           <p className="text-xs font-bold uppercase text-[#5a189a]">
-            Outstanding Balance
+            {Number(summary.total_balance) < 0 ? "Credit (Overpaid)" : "Outstanding Balance"}
           </p>
           <p
             className={`text-xl font-bold mt-1 ${
-              Number(summary.total_balance) > 0
-                ? "text-red-700"
-                : "text-emerald-700"
+              Number(summary.total_balance) > 0 ? "text-red-700" : "text-emerald-700"
             }`}
           >
-            KES {formatKes(summary.total_balance)}
+            KES {formatKes(Math.abs(Number(summary.total_balance)))}
           </p>
         </div>
       </div>
@@ -778,12 +780,13 @@ function FeesPanel({
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || balanceNum <= 0}
               className="w-full px-4 py-2 rounded-xl bg-[#7b2cbf] text-white text-xs font-bold hover:bg-[#5a189a] disabled:opacity-60 cursor-pointer"
             >
               {submitting ? "Sending Prompt..." : "Send M-Pesa Prompt"}
             </button>
           </form>
+          {balanceNum <= 0 && <p className="text-xs font-semibold text-emerald-700">This term is fully paid.</p>}
         </div>
       </div>
 

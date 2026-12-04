@@ -917,6 +917,13 @@ export default function AdminFees({
                 className={inputClass}
                 required
               >
+                {accountOptions.length === 0 && (
+                    <p className="text-[11px] text-amber-700 mt-1">
+                        {accountSearch.trim()
+                        ? 'No matching student with an outstanding balance.'
+                        : 'No student currently owes money. Check the fee amounts and any bursary on the Student Accounts tab.'}
+                    </p>
+                    )}
                 <option value="">Select account...</option>
                 {accountOptions.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -1032,12 +1039,20 @@ export default function AdminFees({
               <label className={labelClass}>Term</label>
               <input
                 type="text"
+                list="term-suggestions"
                 value={structForm.term}
                 onChange={(e) => setStructForm({ ...structForm, term: e.target.value })}
                 placeholder="e.g. Term 1 2026"
+                pattern="Term [1-3] [0-9]{4}"
+                title="Use the format: Term 1 2026"
                 className={inputClass}
                 required
-              />
+                />
+                <datalist id="term-suggestions">
+                <option value="Term 1 2026" />
+                <option value="Term 2 2026" />
+                <option value="Term 3 2026" />
+                </datalist>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
