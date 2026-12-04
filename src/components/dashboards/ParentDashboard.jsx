@@ -447,9 +447,6 @@ export default function ParentDashboard({
               <option value="Term 1 2026">Term 1 2026</option>
               <option value="Term 2 2026">Term 2 2026</option>
               <option value="Term 3 2026">Term 3 2026</option>
-              <option value="Term 1">Term 1</option>
-              <option value="Term 2">Term 2</option>
-              <option value="Term 3">Term 3</option>
             </select>
             {activeTab !== "fees" && (
               <input
