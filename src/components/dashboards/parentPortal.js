@@ -26,7 +26,20 @@ function extractMessage(data, status) {
 }
 
 async function parseResponse(res) {
+  // 204 No Content (deletes) has no body, so this falls back to {}.
   const data = await res.json().catch(() => ({}));
+
+  // Expired or invalid login: clear the dead token and send the user to sign in
+  // instead of leaving every section blank.
+  if (res.status === 401) {
+    ["access_token", "access", "refresh_token", "refresh"].forEach((k) =>
+      localStorage.removeItem(k)
+    );
+    if (!window.location.pathname.startsWith("/signin")) {
+      window.location.assign("/signin");
+    }
+  }
+
   if (!res.ok) {
     throw new Error(extractMessage(data, res.status));
   }
@@ -48,6 +61,14 @@ async function mutateJson(path, token, body, method = "POST") {
     method,
     headers: authHeaders(token),
     body: JSON.stringify(body),
+  });
+  return parseResponse(res);
+}
+
+async function deleteJson(path, token) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "DELETE",
+    headers: authHeaders(token),
   });
   return parseResponse(res);
 }
@@ -91,7 +112,7 @@ export function fetchParentSubmissions(token, { studentId } = {}) {
   return requestJson(`/api/parents/me/submissions/${qs}`, token);
 }
 
-// ---------- Parent fees (NEW) ----------
+// ---------- Parent fees ----------
 // ParentFeesView reads ?child= (not student_id) and ?term=
 export function fetchParentFees(token, { studentId, term } = {}) {
   const qs = buildQuery({ child: studentId, term });
@@ -118,14 +139,62 @@ export function updateParentChildren(token, parentId, payload) {
   return mutateJson(`/api/parents/admin/${parentId}/children/`, token, payload);
 }
 
-// ---------- Admin fee endpoints (NEW) ----------
+// ---------- Admin fees: payments ----------
 // filters: { status, term, student, classroom }
 export function fetchAdminFeePayments(token, filters = {}) {
   const qs = buildQuery(filters);
   return requestJson(`/api/admin/fees/payments/${qs}`, token);
 }
 
+// payload: { fee_account, amount, method: CASH|BANK|MPESA, reference_code?, payer_phone? }
+export function recordAdminFeePayment(token, payload) {
+  return mutateJson("/api/admin/fees/payments/record/", token, payload);
+}
+
+// ---------- Admin fees: structures ----------
+export function fetchAdminFeeStructures(token, filters = {}) {
+  const qs = buildQuery(filters);
+  return requestJson(`/api/admin/fees/structures/${qs}`, token);
+}
+
+export function createAdminFeeStructure(token, payload) {
+  return mutateJson("/api/admin/fees/structures/", token, payload);
+}
+
+export function updateAdminFeeStructure(token, id, payload) {
+  return mutateJson(`/api/admin/fees/structures/${id}/`, token, payload, "PATCH");
+}
+
+export function deleteAdminFeeStructure(token, id) {
+  return deleteJson(`/api/admin/fees/structures/${id}/`, token);
+}
+
+// Creates an account for every student in the structure's class who lacks one.
+export function generateAdminFeeAccounts(token, structureId) {
+  return mutateJson(
+    `/api/admin/fees/structures/${structureId}/generate-accounts/`,
+    token,
+    {}
+  );
+}
+
+// ---------- Admin fees: student accounts ----------
+// filters: { term, student, classroom }
 export function fetchAdminFeeAccounts(token, filters = {}) {
   const qs = buildQuery(filters);
   return requestJson(`/api/admin/fees/accounts/${qs}`, token);
+}
+
+// payload: { student, fee_structure, arrears_carried_forward?, discount_or_bursary? }
+export function createAdminFeeAccount(token, payload) {
+  return mutateJson("/api/admin/fees/accounts/", token, payload);
+}
+
+// payload: { arrears_carried_forward?, discount_or_bursary? }
+export function updateAdminFeeAccount(token, id, payload) {
+  return mutateJson(`/api/admin/fees/accounts/${id}/`, token, payload, "PATCH");
+}
+
+export function deleteAdminFeeAccount(token, id) {
+  return deleteJson(`/api/admin/fees/accounts/${id}/`, token);
 }
