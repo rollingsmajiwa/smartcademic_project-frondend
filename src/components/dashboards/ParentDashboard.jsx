@@ -1,18 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   fetchParentChildren,
   fetchParentFees,
   fetchParentMarks,
   fetchParentMe,
+   payParentFee,
   fetchParentReportCard,
   fetchParentSubmissions,
-  payParentFee,
   updateParentMe,
 } from "./parentPortal";
+import FeesPanel from "./ParentFeesPanel";
 
 const FEE_POLL_MS = 20000;
-
 function formatKes(value) {
   const num = Number(value ?? 0);
   if (Number.isNaN(num)) return "0.00";
@@ -57,12 +57,10 @@ export default function ParentDashboard({
   const [marks, setMarks] = useState([]);
   const [submissions, setSubmissions] = useState({ assignments: [], exams: [] });
   const [feesData, setFeesData] = useState(null);
-  
 
   const [loadingChildren, setLoadingChildren] = useState(true);
   const [loadingData, setLoadingData] = useState(false);
   const [error, setError] = useState("");
-
 
   const handleTabChange = (tabId) => {
     if (typeof propSetTab === "function") {
@@ -491,7 +489,6 @@ export default function ParentDashboard({
     </div>
   );
 }
-
 function FeesPanel({
   token,
   child,
@@ -852,6 +849,7 @@ function FeesPanel({
     </div>
   );
 }
+
 
 function ReportCardPanel({ reportCard }) {
   if (!reportCard || !reportCard.subjects?.length) {

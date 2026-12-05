@@ -124,6 +124,12 @@ export function payParentFee(token, payload) {
   return mutateJson("/api/parents/me/fees/pay/", token, payload);
 }
 
+// Poll one payment. If the M-Pesa callback is late, the server asks Daraja directly.
+// Returns { id, status, status_display, reference_code, amount, balance, message, reason }
+export function fetchParentPaymentStatus(token, paymentId) {
+  return requestJson(`/api/parents/me/fees/payments/${paymentId}/status/`, token);
+}
+
 // ---------- Admin parent-linking endpoints ----------
 export function fetchAdminParents(token, query = "") {
   const qs = buildQuery({ q: query });

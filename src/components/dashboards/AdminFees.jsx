@@ -12,6 +12,7 @@ import {
   deleteAdminFeeAccount,
   recordAdminFeePayment,
 } from './parentPortal';
+import { printReceipt } from './receipt';
 
 // ---------- Shared class strings (same look as AdminDashboard) ----------
 const thClass =
@@ -170,6 +171,23 @@ export default function AdminFees({
   }, [payments]);
 
   const paymentPager = usePagination(filteredPayments, 10);
+
+  const handlePrintReceipt = (p) => {
+    const acc = accounts.find((a) => a.student === p.student_id && a.term === p.term);
+    printReceipt({
+      reference: p.reference_code,
+      amount: p.amount,
+      method: p.method_display || p.method,
+      paidAt: p.paid_at,
+      phone: p.payer_phone,
+      studentName: p.student_name,
+      admissionNumber: p.admission_number,
+      className: p.classroom_name,
+      term: p.term,
+      balance: acc ? acc.balance : null,
+      paidBy: p.parent_name,
+    });
+  };
 
   const [payModal, setPayModal] = useState(false);
   const [payForm, setPayForm] = useState(EMPTY_PAYMENT);
@@ -347,6 +365,7 @@ export default function AdminFees({
   const [accSearch, setAccSearch] = useState('');
   const [accTerm, setAccTerm] = useState('');
   const [accClass, setAccClass] = useState('');
+  const [onlyOwing, setOnlyOwing] = useState(false);
 
   const termOptions = useMemo(
     () => Array.from(new Set(structures.map((s) => s.term))),
@@ -358,10 +377,11 @@ export default function AdminFees({
     return accounts.filter((a) => {
       if (accTerm && a.term !== accTerm) return false;
       if (accClass && a.classroom_name !== accClass) return false;
+      if (onlyOwing && !(Number(a.balance) > 0)) return false;
       if (q && !`${a.admission_number} ${a.student_name}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [accounts, accSearch, accTerm, accClass]);
+  }, [accounts, accSearch, accTerm, accClass, onlyOwing]);
 
   const accountTotals = useMemo(
     () => ({
@@ -373,6 +393,77 @@ export default function AdminFees({
   );
 
   const accountPager = usePagination(filteredAccounts, 10);
+
+  // Collection summary: expected vs collected for every term and class.
+  const [sumTerm, setSumTerm] = useState('');
+  const summaryRows = useMemo(() => {
+    const groups = new Map();
+    accounts.forEach((a) => {
+      if (sumTerm && a.term !== sumTerm) return;
+      const classroom = a.classroom_name || 'Unassigned';
+      const key = `${a.term}||${classroom}`;
+      const row = groups.get(key) || {
+        term: a.term,
+        classroom,
+        students: 0,
+        expected: 0,
+        collected: 0,
+        outstanding: 0,
+        defaulters: 0,
+      };
+      row.students += 1;
+      row.expected += Number(a.total_payable || 0);
+      row.collected += Number(a.total_paid || 0);
+      row.outstanding += Math.max(Number(a.balance || 0), 0);
+      if (Number(a.balance) > 0) row.defaulters += 1;
+      groups.set(key, row);
+    });
+    return Array.from(groups.values()).sort(
+      (x, y) => x.term.localeCompare(y.term) || x.classroom.localeCompare(y.classroom)
+    );
+  }, [accounts, sumTerm]);
+
+  const summaryTotals = useMemo(
+    () =>
+      summaryRows.reduce(
+        (t, r) => ({
+          students: t.students + r.students,
+          expected: t.expected + r.expected,
+          collected: t.collected + r.collected,
+          outstanding: t.outstanding + r.outstanding,
+          defaulters: t.defaulters + r.defaulters,
+        }),
+        { students: 0, expected: 0, collected: 0, outstanding: 0, defaulters: 0 }
+      ),
+    [summaryRows]
+  );
+
+  const rateOf = (collected, expected) =>
+    expected > 0 ? Math.min(Math.round((collected / expected) * 100), 100) : 0;
+
+  const downloadAccountsCsv = () => {
+    const header = ['Adm No', 'Student', 'Class', 'Term', 'Payable', 'Paid', 'Balance', 'Due date'];
+    const rows = filteredAccounts.map((a) => [
+      a.admission_number,
+      a.student_name,
+      a.classroom_name,
+      a.term,
+      a.total_payable,
+      a.total_paid,
+      a.balance,
+      a.due_date || '',
+    ]);
+    const csv = [header, ...rows]
+      .map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = onlyOwing ? 'fee-defaulters.csv' : 'fee-accounts.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   const [addAccModal, setAddAccModal] = useState(false);
   const [addAccForm, setAddAccForm] = useState({ student: '', fee_structure: '' });
@@ -458,6 +549,7 @@ export default function AdminFees({
     ['payments', 'Payments'],
     ['structures', 'Fee Structures'],
     ['accounts', 'Student Accounts'],
+    ['summary', 'Collection Summary'],
   ];
 
   return (
@@ -472,7 +564,7 @@ export default function AdminFees({
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-2 p-1 rounded-xl bg-gray-100 border border-gray-200 max-w-xl">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-1 rounded-xl bg-gray-100 border border-gray-200 max-w-2xl">
         {tabs.map(([id, label]) => (
           <button
             key={id}
@@ -577,12 +669,13 @@ export default function AdminFees({
                   <th className={thClass}>Amount</th>
                   <th className={thClass}>Status</th>
                   <th className={thClass}>Date</th>
+                  <th className={thClass}>Receipt</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#c77dff]/40">
                 {filteredPayments.length === 0 ? (
                   <tr>
-                    <td colSpan="11" className="p-6 text-center text-[#10002b]/70 bg-white">
+                    <td colSpan="12" className="p-6 text-center text-[#10002b]/70 bg-white">
                       No fee payments found.
                     </td>
                   </tr>
@@ -609,6 +702,19 @@ export default function AdminFees({
                       </td>
                       <td className="p-4 font-mono text-[#10002b]/80 whitespace-nowrap">
                         {p.paid_at ? new Date(p.paid_at).toLocaleString() : '-'}
+                      </td>
+                      <td className="p-4">
+                        {p.status === 'COMPLETED' ? (
+                          <button
+                            type="button"
+                            onClick={() => handlePrintReceipt(p)}
+                            className={editBtnClass}
+                          >
+                            Receipt
+                          </button>
+                        ) : (
+                          '-'
+                        )}
                       </td>
                     </tr>
                   ))
@@ -762,6 +868,18 @@ export default function AdminFees({
                   </option>
                 ))}
               </select>
+              <label className="flex items-center gap-2 text-xs font-bold text-[#10002b] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onlyOwing}
+                  onChange={(e) => setOnlyOwing(e.target.checked)}
+                  className="w-4 h-4 accent-[#10002b]"
+                />
+                Only students who owe
+              </label>
+              <button type="button" onClick={downloadAccountsCsv} className={editBtnClass}>
+                Download CSV
+              </button>
             </div>
             <button
               type="button"
@@ -888,6 +1006,137 @@ export default function AdminFees({
         </div>
       )}
 
+      {/* ---------------- COLLECTION SUMMARY ---------------- */}
+      {view === 'summary' && (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-[#10002b]/70 max-w-xl">
+              Expected vs collected for every class and term. Use &ldquo;View defaulters&rdquo; to
+              see who still owes.
+            </p>
+            <select
+              value={sumTerm}
+              onChange={(e) => setSumTerm(e.target.value)}
+              aria-label="Filter summary by term"
+              className={filterClass}
+            >
+              <option value="">All Terms</option>
+              {termOptions.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className={`${cardClass} p-4`} style={{ backgroundColor: 'var(--sa-surface)' }}>
+              <p className="text-xs font-bold uppercase text-[#10002b]">Expected</p>
+              <p className="text-xl font-extrabold text-[#10002b] mt-1">
+                KES {formatKes(summaryTotals.expected)}
+              </p>
+            </div>
+            <div className={`${cardClass} p-4`} style={{ backgroundColor: 'var(--sa-surface)' }}>
+              <p className="text-xs font-bold uppercase text-[#10002b]">Collected</p>
+              <p className="text-xl font-extrabold text-emerald-700 mt-1">
+                KES {formatKes(summaryTotals.collected)}
+              </p>
+            </div>
+            <div className={`${cardClass} p-4`} style={{ backgroundColor: 'var(--sa-surface)' }}>
+              <p className="text-xs font-bold uppercase text-[#10002b]">Outstanding</p>
+              <p className="text-xl font-extrabold text-red-700 mt-1">
+                KES {formatKes(summaryTotals.outstanding)}
+              </p>
+            </div>
+            <div className={`${cardClass} p-4`} style={{ backgroundColor: 'var(--sa-surface)' }}>
+              <p className="text-xs font-bold uppercase text-[#10002b]">Collection rate</p>
+              <p className="text-xl font-extrabold text-[#5a189a] mt-1">
+                {rateOf(summaryTotals.collected, summaryTotals.expected)}%
+              </p>
+              <p className="text-[11px] text-[#10002b]/60 mt-0.5">
+                {summaryTotals.defaulters} of {summaryTotals.students} students owe
+              </p>
+            </div>
+          </div>
+
+          <div className={tableWrapperClass} style={{ backgroundColor: 'var(--sa-surface)' }}>
+            <table className="sa-table w-full text-left text-xs min-w-[900px]">
+              <thead>
+                <tr>
+                  <th className={thClass}>Term</th>
+                  <th className={thClass}>Class</th>
+                  <th className={thClass}>Students</th>
+                  <th className={thClass}>Expected</th>
+                  <th className={thClass}>Collected</th>
+                  <th className={thClass}>Outstanding</th>
+                  <th className={thClass}>Rate</th>
+                  <th className={thClass}>Owing</th>
+                  <th className={`${thClass} text-right`}>Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#c77dff]/40">
+                {summaryRows.length === 0 ? (
+                  <tr>
+                    <td colSpan="9" className="p-6 text-center text-[#10002b]/70 bg-white">
+                      Nothing to summarise yet. Generate student accounts first.
+                    </td>
+                  </tr>
+                ) : (
+                  summaryRows.map((r) => {
+                    const rate = rateOf(r.collected, r.expected);
+                    return (
+                      <tr
+                        key={`${r.term}-${r.classroom}`}
+                        className="bg-white hover:bg-[#c77dff]/10 transition-colors"
+                      >
+                        <td className="p-4 text-[#10002b] whitespace-nowrap">{r.term}</td>
+                        <td className="p-4 font-bold text-[#10002b] whitespace-nowrap">
+                          {r.classroom}
+                        </td>
+                        <td className="p-4 text-[#10002b]">{r.students}</td>
+                        <td className="p-4 font-mono text-[#10002b]">{formatKes(r.expected)}</td>
+                        <td className="p-4 font-mono text-emerald-700">{formatKes(r.collected)}</td>
+                        <td className="p-4 font-mono font-bold text-red-700">
+                          {formatKes(r.outstanding)}
+                        </td>
+                        <td className="p-4">
+                          <div className="flex items-center gap-2 min-w-[110px]">
+                            <div className="flex-1 h-2 rounded-full bg-gray-200 overflow-hidden">
+                              <div
+                                className="h-full bg-emerald-500"
+                                style={{ width: `${rate}%` }}
+                              />
+                            </div>
+                            <span className="font-bold text-[#10002b]">{rate}%</span>
+                          </div>
+                        </td>
+                        <td className="p-4 font-bold text-[#10002b]">{r.defaulters}</td>
+                        <td className="p-4 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            disabled={r.defaulters === 0}
+                            onClick={() => {
+                              setAccTerm(r.term);
+                              setAccClass(r.classroom === 'Unassigned' ? '' : r.classroom);
+                              setAccSearch('');
+                              setOnlyOwing(true);
+                              setView('accounts');
+                            }}
+                            className={editBtnClass}
+                          >
+                            View defaulters
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* ---------------- RECORD PAYMENT MODAL ---------------- */}
       {payModal && (
         <Modal title="Record a Payment" onClose={() => setPayModal(false)}>
@@ -917,13 +1166,6 @@ export default function AdminFees({
                 className={inputClass}
                 required
               >
-                {accountOptions.length === 0 && (
-                    <p className="text-[11px] text-amber-700 mt-1">
-                        {accountSearch.trim()
-                        ? 'No matching student with an outstanding balance.'
-                        : 'No student currently owes money. Check the fee amounts and any bursary on the Student Accounts tab.'}
-                    </p>
-                    )}
                 <option value="">Select account...</option>
                 {accountOptions.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -1039,20 +1281,12 @@ export default function AdminFees({
               <label className={labelClass}>Term</label>
               <input
                 type="text"
-                list="term-suggestions"
                 value={structForm.term}
                 onChange={(e) => setStructForm({ ...structForm, term: e.target.value })}
                 placeholder="e.g. Term 1 2026"
-                pattern="Term [1-3] [0-9]{4}"
-                title="Use the format: Term 1 2026"
                 className={inputClass}
                 required
-                />
-                <datalist id="term-suggestions">
-                <option value="Term 1 2026" />
-                <option value="Term 2 2026" />
-                <option value="Term 3 2026" />
-                </datalist>
+              />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
