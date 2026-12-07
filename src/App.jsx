@@ -15,25 +15,65 @@ import ParentDashboard from "./components/dashboards/ParentDashboard";
 import AdminDashboard from "./components/dashboards/AdminDashboard";
 import TeacherDashboard from "./components/dashboards/TeacherDashboard";
 import StudentDashboard from "./components/dashboards/StudentDashboard";
+import WorkersSection from "./components/dashboards/WorkersSection";
+
+function resolveStoredRole(token) {
+  const savedRole = localStorage.getItem("user_role");
+  if (savedRole) {
+    return String(savedRole).trim().toLowerCase();
+  }
+  if (!token) return "";
+  try {
+    const decoded = jwtDecode(token);
+    const role =
+      decoded?.role ||
+      decoded?.user_role ||
+      decoded?.user?.role ||
+      decoded?.groups?.[0] ||
+      "";
+    return String(role).trim().toLowerCase();
+  } catch {
+    return "";
+  }
+}
 
 function DashboardRedirect() {
   const token =
-    localStorage.getItem("access_token") || localStorage.getItem("access");
+    localStorage.getItem("access_token") ||
+    localStorage.getItem("access") ||
+    localStorage.getItem("worker_access_token");
 
   if (!token) {
     return <Navigate to="/signin" replace />;
   }
 
-  try {
-    const decoded = jwtDecode(token);
-    if (decoded?.role) {
-      return <Navigate to={`/dashboard/${decoded.role}/overview`} replace />;
-    }
-  } catch {
-    // Fall through to /signin if token is malformed or expired
+  const role = resolveStoredRole(token);
+  if (role === "worker") {
+    return <Navigate to="/dashboard/worker/workers" replace />;
+  }
+  if (role) {
+    return <Navigate to={`/dashboard/${role}/overview`} replace />;
   }
 
   return <Navigate to="/signin" replace />;
+}
+
+function WorkerPortalRouteView() {
+  const token =
+    localStorage.getItem("access_token") ||
+    localStorage.getItem("access") ||
+    localStorage.getItem("worker_access_token") ||
+    "";
+
+  let currentUser = null;
+  try {
+    const rawUser = localStorage.getItem("current_user");
+    if (rawUser) currentUser = JSON.parse(rawUser);
+  } catch {
+    currentUser = null;
+  }
+
+  return <WorkersSection currentUser={currentUser} role="worker" token={token} />;
 }
 
 function App() {
@@ -57,7 +97,9 @@ function App() {
       <Route
         path="/dashboard"
         element={
-          <ProtectedRoute allowedRoles={["parent", "student", "teacher", "admin"]}>
+          <ProtectedRoute
+            allowedRoles={["parent", "student", "teacher", "admin", "worker"]}
+          >
             <DashboardRedirect />
           </ProtectedRoute>
         }
@@ -75,7 +117,7 @@ function App() {
         }
       />
 
-      {/* Admin Dashboard */}
+      {/* Admin Dashboard (includes /dashboard/admin/workers for workers & payroll) */}
       <Route
         path="/dashboard/admin/*"
         element={
@@ -87,7 +129,7 @@ function App() {
         }
       />
 
-      {/* Teacher & Student Dashboards (remove any that don't exist in your project) */}
+      {/* Teacher Dashboard (includes BoM teachers using standard teacher login & flow) */}
       <Route
         path="/dashboard/teacher/*"
         element={
@@ -99,12 +141,25 @@ function App() {
         }
       />
 
+      {/* Student Dashboard */}
       <Route
         path="/dashboard/student/*"
         element={
           <ProtectedRoute allowedRoles={["student"]}>
             <MainLayout userRole="student">
               <StudentDashboard />
+            </MainLayout>
+          </ProtectedRoute>
+        }
+      />
+
+      {/* Worker Portal Route (cooks, groundsmen, watchmen, cleaners, drivers, support staff) */}
+      <Route
+        path="/dashboard/worker/*"
+        element={
+          <ProtectedRoute allowedRoles={["worker", "admin"]}>
+            <MainLayout userRole="worker">
+              <WorkerPortalRouteView />
             </MainLayout>
           </ProtectedRoute>
         }

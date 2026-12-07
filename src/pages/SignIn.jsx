@@ -13,6 +13,40 @@ const parseJsonSafe = async (response) => {
   }
 };
 
+const extractRoleFromAuth = (data) => {
+  const rawRole =
+    data?.role ||
+    data?.user?.role ||
+    data?.user_type ||
+    data?.account_type;
+
+  if (rawRole) {
+    return String(rawRole).trim().toLowerCase();
+  }
+
+  if (data?.access) {
+    try {
+      const decoded = jwtDecode(data.access);
+      const tokenRole =
+        decoded.role ||
+        decoded.user_role ||
+        decoded.user?.role ||
+        decoded.groups?.[0];
+      if (tokenRole) {
+        return String(tokenRole).trim().toLowerCase();
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  if (data?.is_superuser || data?.is_staff) {
+    return 'admin';
+  }
+
+  return 'user';
+};
+
 export default function SignIn() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -21,21 +55,20 @@ export default function SignIn() {
   const navigate = useNavigate();
 
   const handleAuthSuccess = (data) => {
-    localStorage.setItem('access_token', data.access);
-    localStorage.setItem('refresh_token', data.refresh);
-
-    let userRole = data.role;
-
-    if (!userRole && data.access) {
-      try {
-        const decoded = jwtDecode(data.access);
-        userRole = decoded.role || decoded.user_role || decoded.groups?.[0];
-      } catch {
-        userRole = 'user';
-      }
+    if (data.access) {
+      localStorage.setItem('access_token', data.access);
+      localStorage.setItem('access', data.access);
+    }
+    if (data.refresh) {
+      localStorage.setItem('refresh_token', data.refresh);
+      localStorage.setItem('refresh', data.refresh);
     }
 
-    const normalizedRole = (userRole || '').trim().toLowerCase();
+    const normalizedRole = extractRoleFromAuth(data);
+    localStorage.setItem('user_role', normalizedRole);
+    if (data.user) {
+      localStorage.setItem('current_user', JSON.stringify(data.user));
+    }
 
     if (normalizedRole === 'admin') {
       navigate('/dashboard/admin');
@@ -43,6 +76,10 @@ export default function SignIn() {
       navigate('/dashboard/teacher');
     } else if (normalizedRole === 'student') {
       navigate('/dashboard/student');
+    } else if (normalizedRole === 'parent') {
+      navigate('/dashboard/parent');
+    } else if (normalizedRole === 'worker') {
+      navigate('/dashboard/worker/workers');
     } else {
       navigate('/dashboard');
     }

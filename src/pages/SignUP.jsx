@@ -36,8 +36,20 @@ export default function SignUp() {
 
   const uid = useMemo(() => cleanParam(searchParams.get('uid')), [searchParams]);
   const token = useMemo(() => cleanParam(searchParams.get('token')), [searchParams]);
-  const linkMissing = !uid || !token;
+  const queryInviteToken = useMemo(
+    () => cleanParam(searchParams.get('invite_token') || searchParams.get('invite')),
+    [searchParams]
+  );
+  const queryStaffNo = useMemo(
+    () => (searchParams.get('staff_no') || '').trim(),
+    [searchParams]
+  );
 
+  const isWorkerInviteFlow = Boolean(queryInviteToken || queryStaffNo);
+  const linkMissing = isWorkerInviteFlow ? false : (!uid || !token);
+
+  const [inviteToken, setInviteToken] = useState(queryInviteToken);
+  const [staffNo, setStaffNo] = useState(queryStaffNo);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -45,6 +57,11 @@ export default function SignUp() {
   const [message, setMessage] = useState('');
   const [pendingAdminUpdate, setPendingAdminUpdate] = useState(false);
   const redirectTimer = useRef(null);
+
+  useEffect(() => {
+    if (queryInviteToken) setInviteToken(queryInviteToken);
+    if (queryStaffNo) setStaffNo(queryStaffNo);
+  }, [queryInviteToken, queryStaffNo]);
 
   useEffect(() => () => clearTimeout(redirectTimer.current), []);
 
@@ -56,8 +73,21 @@ export default function SignUp() {
     setMessage('');
     setPendingAdminUpdate(false);
 
-    if (linkMissing) {
+    const cleanedInvite = cleanParam(inviteToken);
+    const cleanedStaffNo = staffNo.trim();
+
+    if (isWorkerInviteFlow || cleanedInvite || cleanedStaffNo) {
+      if (!cleanedInvite || !cleanedStaffNo) {
+        setError('Both Staff Number and Invite Code are required to activate a worker account.');
+        return;
+      }
+    } else if (linkMissing) {
       setError('This activation link is incomplete. Open the link from your invitation email again.');
+      return;
+    }
+
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters.');
       return;
     }
     if (password !== confirmPassword) {
@@ -67,10 +97,18 @@ export default function SignUp() {
 
     setLoading(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/accounts/auth/signup/`, {
+      const useWorkerEndpoint = Boolean(isWorkerInviteFlow || cleanedInvite || cleanedStaffNo);
+      const endpoint = useWorkerEndpoint
+        ? `${API_BASE_URL}/api/workers/activate/`
+        : `${API_BASE_URL}/api/accounts/auth/signup/`;
+      const payload = useWorkerEndpoint
+        ? { invite_token: cleanedInvite, staff_no: cleanedStaffNo, password }
+        : { uid, token, password };
+
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uid, token, password }),
+        body: JSON.stringify(payload),
       });
 
       let data = null;
@@ -85,13 +123,20 @@ export default function SignUp() {
         setPendingAdminUpdate(needsAdminReview);
         setMessage(
           data?.message ||
+            data?.detail ||
             (needsAdminReview
               ? 'Account activated! An administrator has been notified to review and update your account before you can log in.'
+              : data?.username
+              ? `Account activated! Sign in with username "${data.username}". Redirecting...`
               : 'Account activated. Redirecting to sign in...')
         );
 
         if (!needsAdminReview) {
-          redirectTimer.current = setTimeout(() => navigate('/signin'), 2000);
+          const loginHint = data?.username || cleanedStaffNo.toLowerCase();
+          const target = loginHint
+            ? `/signin?username=${encodeURIComponent(loginHint)}`
+            : '/signin';
+          redirectTimer.current = setTimeout(() => navigate(target), 2000);
         }
       } else {
         setError(extractError(data, `Activation failed (status ${response.status}).`));
@@ -108,7 +153,6 @@ export default function SignUp() {
 
   return (
     <div className="min-h-screen w-full flex items-center justify-center p-4 relative overflow-hidden bg-white text-[#10002b] font-sans">
-      {/* Soft background glow matching landing page accents */}
       <div className="absolute -top-32 -left-32 w-96 h-96 bg-[#c77dff]/20 rounded-full blur-3xl pointer-events-none z-0"></div>
       <div className="absolute -bottom-32 -right-32 w-96 h-96 bg-[#c77dff]/20 rounded-full blur-3xl pointer-events-none z-0"></div>
 
@@ -130,7 +174,11 @@ export default function SignUp() {
               SA
             </div>
             <h1 className="text-[#10002b] text-2xl font-extrabold tracking-tight">Activate your account</h1>
-            <p className="text-xs text-[#10002b]/70 mt-1 font-medium">Create a password to finish setting up.</p>
+            <p className="text-xs text-[#10002b]/70 mt-1 font-medium">
+              {isWorkerInviteFlow
+                ? 'Enter your staff number and create a password to activate your worker portal.'
+                : 'Create a password to finish setting up.'}
+            </p>
           </div>
 
           {linkMissing && !message && (
@@ -163,6 +211,40 @@ export default function SignUp() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4" noValidate={false}>
+            {isWorkerInviteFlow && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="input-group">
+                  <label htmlFor="staffNo" className="block text-xs font-bold mb-1 text-[#10002b]">
+                    Staff Number
+                  </label>
+                  <input
+                    id="staffNo"
+                    type="text"
+                    placeholder="e.g. STF-001"
+                    value={staffNo}
+                    onChange={(e) => setStaffNo(e.target.value)}
+                    required
+                    className={inputClass}
+                  />
+                </div>
+
+                <div className="input-group">
+                  <label htmlFor="inviteToken" className="block text-xs font-bold mb-1 text-[#10002b]">
+                    Invite Token
+                  </label>
+                  <input
+                    id="inviteToken"
+                    type="text"
+                    placeholder="Invite UUID"
+                    value={inviteToken}
+                    onChange={(e) => setInviteToken(e.target.value)}
+                    required
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="input-group">
                 <label htmlFor="password" className="block text-xs font-bold mb-1 text-[#10002b]">

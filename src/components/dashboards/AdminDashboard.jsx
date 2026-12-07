@@ -10,6 +10,8 @@ import { usePagination, Pagination } from './Pagination';
 import { fetchAdminParents, fetchAdminFeePayments } from './parentPortal';
 import AdminFees from './AdminFees';
 import AdminParentLinks from '../admin/AdminParentLinks';
+import WorkersSection from './WorkersSection';
+import TeacherPayrollSection from './TeacherPayrollSection';
 
 const API_ORIGIN = import.meta.env.VITE_API_URL || 'https://smartcademic-project.onrender.com';
 const EMAIL_REGEX = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
@@ -72,6 +74,7 @@ export default function AdminDashboard() {
     if (path.includes('/teachers')) return 'teachers';
     if (path.includes('/students')) return 'students';
     if (path.includes('/classrooms')) return 'classrooms';
+    if (path.includes('/workers')) return 'workers';
     if (path.includes('/attendance')) return 'attendance';
     if (path.includes('/submissions')) return 'submissions';
     if (path.includes('/parents')) return 'parents';
@@ -85,6 +88,7 @@ export default function AdminDashboard() {
   const [teachers, setTeachers] = useState([]);
   const [students, setStudents] = useState([]);
   const [classrooms, setClassrooms] = useState([]);
+  const [workers, setWorkers] = useState([]);
   const [accountUsers, setAccountUsers] = useState([]);
   const [attendanceLogs, setAttendanceLogs] = useState([]);
   const [assignmentSubs, setAssignmentSubs] = useState([]);
@@ -266,28 +270,44 @@ export default function AdminDashboard() {
   const fetchAdminData = async () => {
     setLoading(true);
     try {
-      const [teachersRes, studentsRes, classRes, attRes, asSubRes, exSubRes, usersRes] =
-        await Promise.all([
-          axios.get(`${API_ORIGIN}/api/admin/teachers/`, getAuthConfig()).catch(() => ({ data: [] })),
-          axios.get(`${API_ORIGIN}/api/admin/students/`, getAuthConfig()).catch(() => ({ data: [] })),
-          axios.get(`${API_ORIGIN}/api/admin/classrooms/`, getAuthConfig()).catch(() => ({ data: [] })),
-          axios
-            .get(`${API_ORIGIN}/api/admin/attendance/teachers/`, getAuthConfig())
-            .catch(() => ({ data: [] })),
-          axios
-            .get(`${API_ORIGIN}/api/admin/submissions/assignments/`, getAuthConfig())
-            .catch(() => ({ data: [] })),
-          axios
-            .get(`${API_ORIGIN}/api/admin/submissions/exams/`, getAuthConfig())
-            .catch(() => ({ data: [] })),
-          axios
-            .get(`${API_ORIGIN}/api/accounts/admin/users/`, getAuthConfig())
-            .catch(() => ({ data: [] })),
-        ]);
+      const [
+        teachersRes,
+        studentsRes,
+        classRes,
+        workersRes,
+        attRes,
+        asSubRes,
+        exSubRes,
+        usersRes,
+      ] = await Promise.all([
+        axios.get(`${API_ORIGIN}/api/admin/teachers/`, getAuthConfig()).catch(() => ({ data: [] })),
+        axios.get(`${API_ORIGIN}/api/admin/students/`, getAuthConfig()).catch(() => ({ data: [] })),
+        axios.get(`${API_ORIGIN}/api/admin/classrooms/`, getAuthConfig()).catch(() => ({ data: [] })),
+        axios
+          .get(`${API_ORIGIN}/api/admin/workers/`, getAuthConfig())
+          .catch(() => ({ data: { workers: [] } })),
+        axios
+          .get(`${API_ORIGIN}/api/admin/attendance/teachers/`, getAuthConfig())
+          .catch(() => ({ data: [] })),
+        axios
+          .get(`${API_ORIGIN}/api/admin/submissions/assignments/`, getAuthConfig())
+          .catch(() => ({ data: [] })),
+        axios
+          .get(`${API_ORIGIN}/api/admin/submissions/exams/`, getAuthConfig())
+          .catch(() => ({ data: [] })),
+        axios
+          .get(`${API_ORIGIN}/api/accounts/admin/users/`, getAuthConfig())
+          .catch(() => ({ data: [] })),
+      ]);
+
+      const workerList = Array.isArray(workersRes.data)
+        ? workersRes.data
+        : workersRes.data?.workers || workersRes.data?.results || [];
 
       setTeachers(teachersRes.data);
       setStudents(studentsRes.data);
       setClassrooms(classRes.data);
+      setWorkers(workerList);
       setAttendanceLogs(attRes.data);
       setAssignmentSubs(asSubRes.data);
       setExamSubs(exSubRes.data);
@@ -313,8 +333,6 @@ export default function AdminDashboard() {
       });
   };
 
-  // Fee payments are fetched on their own so polling never re-runs the heavier
-  // calls above (the attendance endpoint writes records on every request).
   const fetchFeePayments = async () => {
     const token = getAccessToken();
     if (!token) return;
@@ -332,8 +350,6 @@ export default function AdminDashboard() {
     fetchParentsCount();
     fetchFeePayments();
 
-    // While viewing fees, refresh only the payments so pending M-Pesa
-    // payments flip to completed without re-fetching everything else.
     if (activeTab !== 'fees') return undefined;
     const id = setInterval(fetchFeePayments, FEE_POLL_MS);
     return () => clearInterval(id);
@@ -516,8 +532,6 @@ export default function AdminDashboard() {
           return;
         }
 
-        // Send in small batches so one slow request cannot time out on Render,
-        // and so a failed batch never hides the results of the others.
         const total = {
           created_count: 0,
           emails_sent: 0,
@@ -727,8 +741,8 @@ export default function AdminDashboard() {
             SmartAcademic Management Portal
           </h1>
           <p className="text-xs mt-1 text-[#10002b]/70">
-            Invite users individually or via PDF batch upload, review activated profiles, manage
-            school fees and payments, and monitor weekly teacher attendance.
+            Invite users individually or via PDF batch upload, review activated profiles, manage BoM
+            teacher payroll and workers, and monitor school fees and teacher attendance.
           </p>
         </div>
         <button
@@ -778,11 +792,12 @@ export default function AdminDashboard() {
       {/* OVERVIEW TAB */}
       {activeTab === 'overview' && (
         <div className="space-y-6 w-full">
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-4 w-full">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-7 gap-4 w-full">
             {[
               { label: 'Teachers', value: teachers.length, to: '/dashboard/admin/teachers' },
               { label: 'Students', value: students.length, to: '/dashboard/admin/students' },
               { label: 'Classrooms', value: classrooms.length, to: '/dashboard/admin/classrooms' },
+              { label: 'Workers', value: workers.length, to: '/dashboard/admin/workers' },
               {
                 label: 'Attendance Logs',
                 value: attendanceLogs.length,
@@ -813,97 +828,109 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* TEACHERS CRUD MANAGEMENT TAB */}
+      {/* WORKERS MANAGEMENT & PAYROLL TAB */}
+      {activeTab === 'workers' && (
+        <div className="w-full">
+          <WorkersSection
+            role="admin"
+            token={getAccessToken()}
+            apiBase={`${API_ORIGIN}/api/admin/workers/`}
+          />
+        </div>
+      )}
+
+      {/* TEACHERS CRUD MANAGEMENT & BOM PAYROLL TAB */}
       {activeTab === 'teachers' && (
-        <div className="w-full space-y-6">
-          <div className="flex flex-wrap justify-between items-center gap-3 w-full">
-            <h2 className="text-base sm:text-lg font-extrabold text-[#10002b]">Manage Teachers</h2>
-            <button type="button" onClick={() => openCreateModal('teacher')} className={addBtnClass}>
-              Add New Teacher
-            </button>
-          </div>
+        <div className="w-full space-y-8">
+          <div className="space-y-6">
+            <div className="flex flex-wrap justify-between items-center gap-3 w-full">
+              <h2 className="text-base sm:text-lg font-extrabold text-[#10002b]">Manage Teachers</h2>
+              <button type="button" onClick={() => openCreateModal('teacher')} className={addBtnClass}>
+                Add New Teacher
+              </button>
+            </div>
 
-          <div className={tableWrapperClass} style={{ backgroundColor: 'var(--sa-surface)' }}>
-            <table className="sa-table w-full text-left text-xs min-w-[980px]">
-              <thead>
-                <tr>
-                  <th className={thClass}>TSC Number</th>
-                  <th className={thClass}>Name (First, Surname, Last)</th>
-                  <th className={thClass}>Email</th>
-                  <th className={thClass}>Account Status</th>
-                  <th className={thClass}>Gender</th>
-                  <th className={thClass}>Date Joined</th>
-                  <th className={`${thClass} text-right`}>Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#c77dff]/40">
-                {teachers.length === 0 ? (
+            <div className={tableWrapperClass} style={{ backgroundColor: 'var(--sa-surface)' }}>
+              <table className="sa-table w-full text-left text-xs min-w-[980px]">
+                <thead>
                   <tr>
-                    <td colSpan="7" className="p-6 text-center text-[#10002b]/70 bg-white">
-                      No teachers registered yet.
-                    </td>
+                    <th className={thClass}>TSC Number</th>
+                    <th className={thClass}>Name (First, Surname, Last)</th>
+                    <th className={thClass}>Email</th>
+                    <th className={thClass}>Account Status</th>
+                    <th className={thClass}>Gender</th>
+                    <th className={thClass}>Date Joined</th>
+                    <th className={`${thClass} text-right`}>Actions</th>
                   </tr>
-                ) : (
-                  teacherPager.pageItems.map((t) => {
-                    const linkedAcc = getLinkedAccount(t);
-                    const needsApproval =
-                      linkedAcc && linkedAcc.is_active && linkedAcc.is_admin_approved === false;
+                </thead>
+                <tbody className="divide-y divide-[#c77dff]/40">
+                  {teachers.length === 0 ? (
+                    <tr>
+                      <td colSpan="7" className="p-6 text-center text-[#10002b]/70 bg-white">
+                        No teachers registered yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    teacherPager.pageItems.map((t) => {
+                      const linkedAcc = getLinkedAccount(t);
+                      const needsApproval =
+                        linkedAcc && linkedAcc.is_active && linkedAcc.is_admin_approved === false;
 
-                    return (
-                      <tr key={t.id} className="bg-white hover:bg-[#c77dff]/10 transition-colors">
-                        <td className="p-4 font-mono font-bold text-[#10002b] whitespace-nowrap">
-                          {t.tsc_number || t.id}
-                        </td>
-                        <td className="p-4 font-bold text-[#10002b]">
-                          {t.first_name || t.user?.first_name || ''}{' '}
-                          {t.surname ? `, ${t.surname}` : ''} {t.last_name || t.user?.last_name || ''}
-                        </td>
-                        <td className="p-4 text-[#10002b]/80 break-all">
-                          {t.email || t.user?.email || 'N/A'}
-                        </td>
-                        <td className="p-4">
-                          {renderApprovalBadge(t) || <span className="text-[#10002b]/60">Active</span>}
-                        </td>
-                        <td className="p-4 text-[#10002b]">{t.gender || 'N/A'}</td>
-                        <td className="p-4 text-[#10002b]/80 font-mono whitespace-nowrap">
-                          {t.date_joined ? new Date(t.date_joined).toLocaleDateString() : 'N/A'}
-                        </td>
-                        <td className="p-4 text-right whitespace-nowrap space-x-2">
-                          {needsApproval && (
+                      return (
+                        <tr key={t.id} className="bg-white hover:bg-[#c77dff]/10 transition-colors">
+                          <td className="p-4 font-mono font-bold text-[#10002b] whitespace-nowrap">
+                            {t.tsc_number || t.id}
+                          </td>
+                          <td className="p-4 font-bold text-[#10002b]">
+                            {t.first_name || t.user?.first_name || ''}{' '}
+                            {t.surname ? `, ${t.surname}` : ''} {t.last_name || t.user?.last_name || ''}
+                          </td>
+                          <td className="p-4 text-[#10002b]/80 break-all">
+                            {t.email || t.user?.email || 'N/A'}
+                          </td>
+                          <td className="p-4">
+                            {renderApprovalBadge(t) || <span className="text-[#10002b]/60">Active</span>}
+                          </td>
+                          <td className="p-4 text-[#10002b]">{t.gender || 'N/A'}</td>
+                          <td className="p-4 text-[#10002b]/80 font-mono whitespace-nowrap">
+                            {t.date_joined ? new Date(t.date_joined).toLocaleDateString() : 'N/A'}
+                          </td>
+                          <td className="p-4 text-right whitespace-nowrap space-x-2">
+                            {needsApproval && (
+                              <button
+                                type="button"
+                                onClick={() => handleApproveAccount(linkedAcc.id, getDisplayName(t))}
+                                className="py-1.5 px-3 text-xs bg-amber-500 text-white hover:bg-amber-600 rounded-xl font-bold transition-all cursor-pointer"
+                              >
+                                Approve
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => handleApproveAccount(linkedAcc.id, getDisplayName(t))}
-                              className="py-1.5 px-3 text-xs bg-amber-500 text-white hover:bg-amber-600 rounded-xl font-bold transition-all cursor-pointer"
+                              onClick={() => openEditModal(t, 'teacher')}
+                              className={editBtnClass}
                             >
-                              Approve
+                              {needsApproval ? 'Update & Approve' : 'Edit'}
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(t, 'teacher')}
-                            className={editBtnClass}
-                          >
-                            {needsApproval ? 'Update & Approve' : 'Edit'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteUser(t.id, 'teacher')}
-                            className={deleteBtnClass}
-                          >
-                            Delete
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteUser(t.id, 'teacher')}
+                              className={deleteBtnClass}
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <Pagination pager={teacherPager} />
           </div>
-          <Pagination pager={teacherPager} />
-          <p className="text-[11px] text-[#10002b]/60 sm:hidden">
-            Swipe the table sideways to see all columns.
-          </p>
+
+          <TeacherPayrollSection teachers={teachers} token={getAccessToken()} />
         </div>
       )}
 
@@ -1009,9 +1036,6 @@ export default function AdminDashboard() {
             </table>
           </div>
           <Pagination pager={studentPager} />
-          <p className="text-[11px] text-[#10002b]/60 sm:hidden">
-            Swipe the table sideways to see all columns.
-          </p>
         </div>
       )}
 
@@ -1114,7 +1138,7 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* FEES TAB: payments, fee structures, student accounts, record payment */}
+      {/* FEES TAB */}
       {activeTab === 'fees' && (
         <AdminFees
           payments={feePayments}
@@ -1133,188 +1157,165 @@ export default function AdminDashboard() {
               Teacher Attendance Tracking & Analytics
             </h2>
             <p className="text-xs text-[#10002b]/70 mt-0.5">
-              Evaluated against {teachers.length} registered teachers. Rules: On Time (&le; 7:00 AM),
-              Late (&gt; 7:00 AM), Absent (Unclocked after 4:30 PM).
+              Evaluated against {teachers.length} registered teachers. Rules: On Time (at or before
+              7:00 AM), Late (after 7:00 AM), Absent (unclocked after 4:30 PM).
             </p>
           </div>
 
-          {(() => {
-            if (teachers.length === 0) {
-              return (
-                <div className="sa-card border border-[#c77dff] p-8 rounded-2xl text-center text-xs text-[#10002b]/70 bg-white shadow-xs">
-                  No teachers registered in the system to calculate attendance.
-                </div>
-              );
-            }
+          {weeksPager.pageItems.map((week, weekIndex) => {
+            let weekPresent = 0;
+            let weekLate = 0;
+            let weekAbsent = 0;
+            const evaluatedRows = [];
+
+            week.dates.forEach((dateStr) => {
+              const dailyLogs = logsByDate[dateStr] || {};
+              const targetDate = new Date(dateStr);
+
+              teachers.forEach((teacher) => {
+                const tKey = teacher.tsc_number || teacher.id;
+                const log = dailyLogs[tKey] || dailyLogs[teacher.id];
+                const firstName = teacher.first_name || teacher.user?.first_name || '';
+                const surname = teacher.surname || '';
+                const fullName =
+                  `${firstName} ${surname}`.trim() || `Teacher ID: ${teacher.id}`;
+                const tscNum = teacher.tsc_number || 'N/A';
+
+                const now = new Date();
+                const currentTimeMinutes = now.getHours() * 60 + now.getMinutes();
+                const isPastFourThirtyPM =
+                  currentTimeMinutes >= 990 || now.toDateString() !== targetDate.toDateString();
+
+                let clockInTime = 'No Record';
+                let clockOutTime = 'N/A';
+                let status = 'Absent';
+                let badgeClass = 'bg-red-100 text-red-800 border-red-300';
+                const SEVEN_AM_MINUTES = 420;
+
+                if (log) {
+                  const rawIn = log.check_in_time || log.timestamp;
+                  const rawOut = log.check_out_time || log.clock_out;
+
+                  if (rawIn) {
+                    const inDate = new Date(rawIn);
+                    clockInTime = inDate.toLocaleTimeString('en-US', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    });
+                    const checkInMinutes = inDate.getHours() * 60 + inDate.getMinutes();
+
+                    if (checkInMinutes > SEVEN_AM_MINUTES) {
+                      status = 'Late';
+                      badgeClass = 'bg-amber-100 text-amber-800 border-amber-300';
+                      weekLate++;
+                    } else {
+                      status = 'Present';
+                      badgeClass = 'bg-emerald-100 text-emerald-800 border-emerald-300';
+                      weekPresent++;
+                    }
+                  }
+
+                  if (rawOut) {
+                    clockOutTime = new Date(rawOut).toLocaleTimeString('en-US', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    });
+                  } else if (rawIn) {
+                    clockOutTime = 'Pending / Active';
+                  }
+                } else if (!isPastFourThirtyPM) {
+                  status = 'Pending (Before 4:30 PM)';
+                  badgeClass = 'bg-blue-100 text-blue-800 border-blue-300';
+                } else {
+                  weekAbsent++;
+                }
+
+                evaluatedRows.push({
+                  tscNum,
+                  fullName,
+                  dayOfWeek: targetDate.toLocaleDateString('en-US', { weekday: 'long' }),
+                  clockInTime,
+                  clockOutTime,
+                  status,
+                  badgeClass,
+                  exactDate: targetDate.toLocaleDateString(),
+                });
+              });
+            });
 
             return (
-              <>
-                {weeksPager.pageItems.map((week, weekIndex) => {
-                  let weekPresent = 0;
-                  let weekLate = 0;
-                  let weekAbsent = 0;
+              <div
+                key={weekIndex}
+                className="space-y-4 w-full bg-white p-4 sm:p-6 rounded-2xl border border-[#c77dff] shadow-xs"
+              >
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-[#c77dff]/40 pb-3 gap-3">
+                  <h3 className="text-sm sm:text-base font-extrabold text-[#10002b] uppercase tracking-wide">
+                    {week.monthYear} — Week {weeks.length - (weeksPager.startIndex + weekIndex)}{' '}
+                    (Mon to Fri)
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                    <span className="px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700">
+                      Present: {weekPresent}
+                    </span>
+                    <span className="px-3 py-1 rounded-lg bg-amber-50 text-amber-700">
+                      Late: {weekLate}
+                    </span>
+                    <span className="px-3 py-1 rounded-lg bg-red-50 text-red-700">
+                      Absent: {weekAbsent}
+                    </span>
+                  </div>
+                </div>
 
-                  const evaluatedRows = [];
-
-                  week.dates.forEach((dateStr) => {
-                    const dailyLogs = logsByDate[dateStr] || {};
-                    const targetDate = new Date(dateStr);
-
-                    teachers.forEach((teacher) => {
-                      const tKey = teacher.tsc_number || teacher.id;
-                      const log = dailyLogs[tKey] || dailyLogs[teacher.id];
-
-                      const firstName = teacher.first_name || teacher.user?.first_name || '';
-                      const surname = teacher.surname || '';
-                      const fullName = `${firstName} ${surname}`.trim() || `Teacher ID: ${teacher.id}`;
-                      const tscNum = teacher.tsc_number || 'N/A';
-
-                      const now = new Date();
-                      const currentTimeMinutes = now.getHours() * 60 + now.getMinutes();
-                      const isPastFourThirtyPM =
-                        currentTimeMinutes >= 990 || now.toDateString() !== targetDate.toDateString();
-
-                      let clockInTime = 'No Record';
-                      let clockOutTime = 'N/A';
-                      let status = 'Absent';
-                      let badgeClass = 'bg-red-100 text-red-800 border-red-300';
-                      const SEVEN_AM_MINUTES = 420; // 7:00 AM
-
-                      if (log) {
-                        const rawIn = log.check_in_time || log.timestamp;
-                        const rawOut = log.check_out_time || log.clock_out;
-
-                        if (rawIn) {
-                          const inDate = new Date(rawIn);
-                          clockInTime = inDate.toLocaleTimeString('en-US', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                            second: '2-digit',
-                          });
-                          const checkInMinutes = inDate.getHours() * 60 + inDate.getMinutes();
-
-                          if (checkInMinutes > SEVEN_AM_MINUTES) {
-                            status = 'Late';
-                            badgeClass = 'bg-amber-100 text-amber-800 border-amber-300';
-                            weekLate++;
-                          } else {
-                            status = 'Present';
-                            badgeClass = 'bg-emerald-100 text-emerald-800 border-emerald-300';
-                            weekPresent++;
-                          }
-                        }
-
-                        if (rawOut) {
-                          clockOutTime = new Date(rawOut).toLocaleTimeString('en-US', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                            second: '2-digit',
-                          });
-                        } else if (rawIn) {
-                          clockOutTime = 'Pending / Active';
-                        }
-                      } else {
-                        if (!isPastFourThirtyPM) {
-                          status = 'Pending (Before 4:30 PM)';
-                          badgeClass = 'bg-blue-100 text-blue-800 border-blue-300';
-                        } else {
-                          status = 'Absent';
-                          badgeClass = 'bg-red-100 text-red-800 border-red-300';
-                          weekAbsent++;
-                        }
-                      }
-
-                      evaluatedRows.push({
-                        tscNum,
-                        fullName,
-                        dayOfWeek: targetDate.toLocaleDateString('en-US', { weekday: 'long' }),
-                        clockInTime,
-                        clockOutTime,
-                        status,
-                        badgeClass,
-                        exactDate: targetDate.toLocaleDateString(),
-                      });
-                    });
-                  });
-
-                  return (
-                    <div
-                      key={weekIndex}
-                      className="space-y-4 w-full bg-white p-4 sm:p-6 rounded-2xl border border-[#c77dff] shadow-xs"
-                    >
-                      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-[#c77dff]/40 pb-3 gap-3">
-                        <h3 className="text-sm sm:text-base font-extrabold text-[#10002b] uppercase tracking-wide">
-                          {week.monthYear} — Week {weeks.length - (weeksPager.startIndex + weekIndex)}{' '}
-                          (Mon to Fri)
-                        </h3>
-
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-                          <span className="px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700">
-                            Present: {weekPresent}
-                          </span>
-                          <span className="px-3 py-1 rounded-lg bg-amber-50 text-amber-700">
-                            Late: {weekLate}
-                          </span>
-                          <span className="px-3 py-1 rounded-lg bg-red-50 text-red-700">
-                            Absent: {weekAbsent}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="sa-table-wrapper rounded-xl overflow-x-auto w-full max-w-full">
-                        <table className="sa-table w-full text-left text-xs min-w-[950px]">
-                          <thead>
-                            <tr>
-                              <th className={thClass}>TSC Number</th>
-                              <th className={thClass}>First Name & Surname</th>
-                              <th className={thClass}>Day</th>
-                              <th className={thClass}>Clock-In Time</th>
-                              <th className={thClass}>Clock-Out Time</th>
-                              <th className={thClass}>Status</th>
-                              <th className={thClass}>Exact Date</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-[#c77dff]/30">
-                            {evaluatedRows.map((row, idx) => (
-                              <tr key={idx} className="hover:bg-[#c77dff]/5 transition-colors">
-                                <td className="p-3.5 font-mono font-bold text-[#10002b] whitespace-nowrap">
-                                  {row.tscNum}
-                                </td>
-                                <td className="p-3.5 font-bold text-[#10002b] whitespace-nowrap">
-                                  {row.fullName}
-                                </td>
-                                <td className="p-3.5 font-bold text-[#10002b]">{row.dayOfWeek}</td>
-                                <td className="p-3.5 font-mono text-emerald-800 font-semibold whitespace-nowrap">
-                                  {row.clockInTime}
-                                </td>
-                                <td className="p-3.5 font-mono text-[#10002b]/70 font-semibold whitespace-nowrap">
-                                  {row.clockOutTime}
-                                </td>
-                                <td className="p-3.5">
-                                  <span
-                                    className={`inline-block whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-wider border ${row.badgeClass}`}
-                                  >
-                                    {row.status}
-                                  </span>
-                                </td>
-                                <td className="p-3.5 font-mono text-[#10002b]/80 whitespace-nowrap">
-                                  {row.exactDate}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                      <p className="text-[11px] text-[#10002b]/60 sm:hidden">
-                        Swipe the table sideways to see all columns.
-                      </p>
-                    </div>
-                  );
-                })}
-                <Pagination pager={weeksPager} pageSizeOptions={[2, 4, 8]} unit="Weeks" />
-              </>
+                <div className="sa-table-wrapper rounded-xl overflow-x-auto w-full max-w-full">
+                  <table className="sa-table w-full text-left text-xs min-w-[950px]">
+                    <thead>
+                      <tr>
+                        <th className={thClass}>TSC Number</th>
+                        <th className={thClass}>First Name & Surname</th>
+                        <th className={thClass}>Day</th>
+                        <th className={thClass}>Clock-In Time</th>
+                        <th className={thClass}>Clock-Out Time</th>
+                        <th className={thClass}>Status</th>
+                        <th className={thClass}>Exact Date</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#c77dff]/30">
+                      {evaluatedRows.map((row, idx) => (
+                        <tr key={idx} className="hover:bg-[#c77dff]/5 transition-colors">
+                          <td className="p-3.5 font-mono font-bold text-[#10002b] whitespace-nowrap">
+                            {row.tscNum}
+                          </td>
+                          <td className="p-3.5 font-bold text-[#10002b] whitespace-nowrap">
+                            {row.fullName}
+                          </td>
+                          <td className="p-3.5 font-bold text-[#10002b]">{row.dayOfWeek}</td>
+                          <td className="p-3.5 font-mono text-emerald-800 font-semibold whitespace-nowrap">
+                            {row.clockInTime}
+                          </td>
+                          <td className="p-3.5 font-mono text-[#10002b]/70 font-semibold whitespace-nowrap">
+                            {row.clockOutTime}
+                          </td>
+                          <td className="p-3.5">
+                            <span
+                              className={`inline-block whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-wider border ${row.badgeClass}`}
+                            >
+                              {row.status}
+                            </span>
+                          </td>
+                          <td className="p-3.5 font-mono text-[#10002b]/80 whitespace-nowrap">
+                            {row.exactDate}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             );
-          })()}
+          })}
+          <Pagination pager={weeksPager} pageSizeOptions={[2, 4, 8]} unit="Weeks" />
         </div>
       )}
 
@@ -1338,7 +1339,7 @@ export default function AdminDashboard() {
         </div>
       )}
 
-      {/* ADMIN INVITATION MODAL POPUP (SINGLE & BULK PDF) */}
+      {/* INVITATION MODAL */}
       {showInviteModal && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
           <div className="bg-white rounded-2xl p-4 sm:p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto border border-[#c77dff] shadow-2xl space-y-4">
@@ -1353,7 +1354,6 @@ export default function AdminDashboard() {
               </button>
             </div>
 
-            {/* Single vs Bulk Mode Switcher */}
             <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-gray-100 border border-gray-200">
               <button
                 type="button"
@@ -1390,12 +1390,6 @@ export default function AdminDashboard() {
               </button>
             </div>
 
-            <p className="text-xs text-[#10002b]/80">
-              {inviteMode === 'single'
-                ? 'Enter an email address and role. An activation link will be emailed directly.'
-                : 'Upload a PDF (.pdf) containing recipient emails or paste emails below to send invitations in one batch.'}
-            </p>
-
             {inviteError && (
               <div className="p-3 bg-red-50 border border-red-200 text-red-600 text-xs font-bold rounded-xl text-center break-words">
                 {inviteError}
@@ -1405,13 +1399,11 @@ export default function AdminDashboard() {
             {inviteMessage && (
               <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold rounded-xl space-y-2">
                 <p className="text-center">{inviteMessage}</p>
-
                 {singleEmailError && (
                   <p className="text-[11px] text-red-600 font-normal break-words text-left">
                     Email error: {singleEmailError}
                   </p>
                 )}
-
                 {inviteLink && (
                   <div className="mt-2 p-2 bg-white rounded border border-emerald-300 text-left">
                     <div className="flex items-center justify-between gap-2">
@@ -1436,34 +1428,11 @@ export default function AdminDashboard() {
                     </a>
                   </div>
                 )}
-
                 {bulkResult && (
                   <div className="mt-2 p-2.5 bg-white rounded border border-emerald-300 text-left space-y-2 font-normal text-[#10002b]">
                     <p className="text-xs font-bold">
                       Created: {bulkResult.created_count} | Emails Sent: {bulkResult.emails_sent}
                     </p>
-
-                    {bulkResult.email_error && (
-                      <p className="text-[11px] text-red-600 break-words">
-                        Email error: {bulkResult.email_error}
-                      </p>
-                    )}
-
-                    {Array.isArray(bulkResult.skipped) && bulkResult.skipped.length > 0 && (
-                      <div className="text-[11px] text-amber-800 bg-amber-50 p-2 rounded border border-amber-200">
-                        <span className="font-bold block mb-1">
-                          Skipped ({bulkResult.skipped.length}):
-                        </span>
-                        <ul className="list-disc pl-4 space-y-0.5">
-                          {bulkResult.skipped.map((item, i) => (
-                            <li key={i} className="break-words">
-                              {item.email}: {item.reason}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-
                     {Array.isArray(bulkResult.invites) && bulkResult.invites.length > 0 && (
                       <div className="text-[11px] bg-gray-50 p-2 rounded border border-emerald-300 space-y-2">
                         <div className="flex items-center justify-between gap-2">
@@ -1508,7 +1477,7 @@ export default function AdminDashboard() {
                   <input
                     type="email"
                     required
-                    placeholder="e.g. rollingsmajiwa@gmail.com"
+                    placeholder="e.g. user@example.com"
                     value={inviteEmail}
                     onChange={(e) => setInviteEmail(e.target.value)}
                     className="w-full px-4 py-3 text-xs rounded-xl bg-gray-50 border border-gray-300 text-[#10002b] focus:outline-none focus:border-[#c77dff]"
@@ -1520,69 +1489,61 @@ export default function AdminDashboard() {
                     <label className="block text-xs font-bold text-[#10002b]">
                       Recipient Emails ({parsedBulkEmails.length} detected)
                     </label>
-                    <label className="px-3 py-1 rounded-lg bg-[#c77dff]/20 border border-[#c77dff] text-[11px] font-bold text-[#10002b] hover:bg-[#c77dff] transition-all cursor-pointer">
+                    <label className="px-3 py-1 rounded-lg bg-[#10002b] text-white text-[10px] font-bold cursor-pointer hover:bg-[#c77dff] hover:text-[#10002b] transition-all">
                       {pdfParsing ? 'Reading PDF...' : 'Upload PDF'}
                       <input
                         type="file"
-                        accept=".pdf,application/pdf"
+                        accept="application/pdf,.pdf"
                         onChange={handleBulkPdfUpload}
                         disabled={pdfParsing}
                         className="hidden"
                       />
                     </label>
                   </div>
-
                   {pdfFileName && (
-                    <p className="text-[11px] font-semibold text-[#10002b]/70 truncate">
-                      Selected PDF: <span className="font-mono">{pdfFileName}</span>
-                    </p>
+                    <p className="text-[11px] text-[#5a189a] font-semibold">PDF: {pdfFileName}</p>
                   )}
-
                   <textarea
-                    rows={5}
-                    required
-                    placeholder={
-                      'Upload a PDF file or paste emails here...\nuser1@school.ac.ke\nuser2@school.ac.ke'
-                    }
+                    rows="4"
                     value={bulkInviteText}
                     onChange={(e) => setBulkInviteText(e.target.value)}
-                    className="w-full px-4 py-3 text-xs rounded-xl bg-gray-50 border border-gray-300 text-[#10002b] focus:outline-none focus:border-[#c77dff] font-mono"
+                    placeholder="Paste email addresses separated by commas, spaces, or new lines..."
+                    className="w-full px-4 py-3 text-xs rounded-xl bg-gray-50 border border-gray-300 text-[#10002b] focus:outline-none focus:border-[#c77dff]"
                   />
                 </div>
               )}
 
               <div>
-                <label className="block text-xs font-bold text-[#10002b] mb-1">Role Type</label>
+                <label className="block text-xs font-bold text-[#10002b] mb-1">Role</label>
                 <select
                   value={inviteRole}
                   onChange={(e) => setInviteRole(e.target.value)}
-                  className="w-full px-4 py-3 text-xs rounded-xl bg-gray-50 border border-gray-300 text-[#10002b] focus:outline-none focus:border-[#c77dff] cursor-pointer"
+                  className="w-full px-4 py-3 text-xs rounded-xl bg-gray-50 border border-gray-300 text-[#10002b] focus:outline-none focus:border-[#c77dff]"
                 >
                   <option value="teacher">Teacher</option>
                   <option value="student">Student</option>
                   <option value="parent">Parent</option>
-                  <option value="admin">Administrator</option>
+                  <option value="worker">Worker</option>
+                  <option value="admin">Admin</option>
                 </select>
               </div>
 
-              {inviteLoading && inviteProgress && (
-                <p className="text-[11px] font-semibold text-[#10002b]/70 text-center">
-                  {inviteProgress}
-                </p>
+              {inviteProgress && (
+                <p className="text-xs font-bold text-[#5a189a]">{inviteProgress}</p>
               )}
 
-              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
+              <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowInviteModal(false)}
-                  className="px-4 py-2.5 text-xs font-bold rounded-xl bg-gray-200 text-gray-700 hover:bg-gray-300 cursor-pointer"
+                  className="py-2.5 px-4 rounded-xl border border-gray-300 text-xs font-bold text-[#10002b] cursor-pointer"
                 >
-                  Cancel
+                  Close
                 </button>
                 <button
                   type="submit"
                   disabled={inviteLoading || pdfParsing}
-                  className="px-5 py-2.5 text-xs font-extrabold rounded-xl bg-[#10002b] text-white hover:bg-[#c77dff] hover:text-[#10002b] transition-all cursor-pointer disabled:opacity-50"
+                  className={addBtnClass}
                 >
                   {inviteLoading
                     ? 'Sending...'
@@ -1775,4 +1736,3 @@ export default function AdminDashboard() {
     </div>
   );
 }
-

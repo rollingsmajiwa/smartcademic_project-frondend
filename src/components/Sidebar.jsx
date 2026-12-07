@@ -18,6 +18,7 @@ import {
   FileCheck,
   Award,
   Wallet,
+  HardHat,
   Menu,
   X,
 } from 'lucide-react';
@@ -35,6 +36,7 @@ const roleMenus = {
     { id: 'analytics', label: 'Class Analytics', icon: BarChart3 },
     { id: 'reports', label: 'Report Forms', icon: Award },
     { id: 'attendance', label: 'Geo Attendance', icon: MapPin },
+    { id: 'workers', label: 'Worker Portal', icon: HardHat },
   ],
   student: [
     { id: 'home', label: 'Home', icon: Home },
@@ -58,8 +60,13 @@ const roleMenus = {
     { id: 'students', label: 'Manage Students', icon: Users },
     { id: 'teachers', label: 'Manage Teachers', icon: UserCheck },
     { id: 'parents', label: 'Manage Parents', icon: Users },
+    { id: 'workers', label: 'Manage Workers', icon: HardHat },
     { id: 'fees', label: 'School Fees', icon: Wallet },
     { id: 'attendance', label: 'Teacher Attendance', icon: MapPin },
+  ],
+  worker: [
+    { id: 'home', label: 'Home', icon: Home },
+    { id: 'workers', label: 'Worker Portal', icon: HardHat },
   ],
 };
 
@@ -79,10 +86,11 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
       location.pathname === `/dashboard/${userRole}` ||
       location.pathname === `/dashboard/${userRole}/`
     ) {
+      const defaultTab = userRole === 'worker' ? 'workers' : 'overview';
       if (typeof setActiveTab === 'function') {
-        setActiveTab('overview');
+        setActiveTab(defaultTab);
       }
-      navigate(`/dashboard/${userRole}/overview`, { replace: true });
+      navigate(`/dashboard/${userRole}/${defaultTab}`, { replace: true });
     }
   }, [location.pathname, userRole, navigate, setActiveTab]);
 
@@ -121,6 +129,7 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
     localStorage.removeItem('access');
     localStorage.removeItem('refresh_token');
     localStorage.removeItem('refresh');
+    localStorage.removeItem('worker_access_token');
     if (typeof onLogout === 'function') {
       onLogout();
     }
