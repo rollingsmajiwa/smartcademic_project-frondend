@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import Pagination, { usePagination } from './Pagination';
 
@@ -66,7 +66,12 @@ export default function TeacherPayrollSection({
   payEndpointBase = `${API_ORIGIN}/api/admin/teachers/`,
   onPaymentRecorded,
 }) {
-  const [payments, setPayments] = useState(initialPayments);
+  const mountedRef = useRef(true);
+  const abortRef = useRef(null);
+
+  const [payments, setPayments] = useState(
+    Array.isArray(initialPayments) ? initialPayments : []
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -79,42 +84,78 @@ export default function TeacherPayrollSection({
   const [formError, setFormError] = useState('');
 
   useEffect(() => {
-    setPayments(initialPayments);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (abortRef.current) {
+        abortRef.current.abort();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (Array.isArray(initialPayments)) {
+      setPayments(initialPayments);
+    }
   }, [initialPayments]);
 
   const authHeaders = useMemo(
     () => ({
-      headers: {
-        Authorization: token ? `Bearer ${token}` : '',
-        'Content-Type': 'application/json',
-      },
+      Authorization: token ? `Bearer ${token}` : '',
+      'Content-Type': 'application/json',
     }),
     [token]
   );
 
-  const bomTeachers = useMemo(
-    () => teachers.filter((t) => isBomTeacher(t)),
+  const safeTeachers = useMemo(
+    () => (Array.isArray(teachers) ? teachers : []),
     [teachers]
+  );
+
+  const bomTeachers = useMemo(
+    () => safeTeachers.filter((t) => isBomTeacher(t)),
+    [safeTeachers]
   );
 
   const bomTeacherMap = useMemo(() => {
     const map = {};
     bomTeachers.forEach((t) => {
-      map[String(t.id)] = t;
+      if (t && t.id != null) {
+        map[String(t.id)] = t;
+      }
     });
     return map;
   }, [bomTeachers]);
 
-  async function loadPayments() {
-    setLoading(true);
-    setError('');
+  const loadPayments = useCallback(async () => {
+    if (!token) return;
+
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    if (mountedRef.current) {
+      setLoading(true);
+      setError('');
+    }
+
     try {
-      const res = await axios.get(paymentsEndpoint, authHeaders);
+      const res = await axios.get(paymentsEndpoint, {
+        headers: authHeaders,
+        signal: controller.signal,
+      });
+      if (!mountedRef.current || controller.signal.aborted) return;
+
       const list = Array.isArray(res.data)
         ? res.data
         : res.data?.payments || res.data?.results || [];
       setPayments(list);
     } catch (err) {
+      if (axios.isCancel(err) || err?.name === 'CanceledError' || !mountedRef.current) {
+        return;
+      }
       if (err.response?.status !== 404) {
         setError(
           err.response?.data?.detail ||
@@ -123,34 +164,38 @@ export default function TeacherPayrollSection({
         );
       }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && !controller.signal.aborted) {
+        setLoading(false);
+      }
     }
-  }
+  }, [paymentsEndpoint, token, authHeaders]);
 
   useEffect(() => {
-    if (token) {
-      loadPayments();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paymentsEndpoint, token]);
+    loadPayments();
+  }, [loadPayments]);
 
   const bomPayments = useMemo(() => {
-    const hasExplicitBomTeachers = teachers.some(
+    const hasExplicitBomTeachers = safeTeachers.some(
       (t) => t.compensation_type || t.teacher_type || t.employment_type
     );
 
-    return payments
+    const safePayments = Array.isArray(payments) ? payments : [];
+
+    return safePayments
       .filter((p) => {
-        const tId = p.teacher_id ?? (typeof p.teacher === 'object' ? p.teacher?.id : p.teacher);
-        const linkedBom = bomTeacherMap[String(tId)];
+        if (!p) return false;
+        const tId =
+          p.teacher_id ?? (typeof p.teacher === 'object' ? p.teacher?.id : p.teacher);
+        const linkedBom = tId != null ? bomTeacherMap[String(tId)] : null;
         if (!hasExplicitBomTeachers) {
           return isBomTeacher(p);
         }
         return Boolean(linkedBom) && isBomTeacher(p);
       })
       .map((p) => {
-        const tId = p.teacher_id ?? (typeof p.teacher === 'object' ? p.teacher?.id : p.teacher);
-        const linkedTeacher = bomTeacherMap[String(tId)] || {};
+        const tId =
+          p.teacher_id ?? (typeof p.teacher === 'object' ? p.teacher?.id : p.teacher);
+        const linkedTeacher = tId != null ? bomTeacherMap[String(tId)] || {} : {};
 
         return {
           ...p,
@@ -158,11 +203,13 @@ export default function TeacherPayrollSection({
           teacher_name:
             p.teacher_name ||
             (typeof p.teacher === 'object' ? getTeacherFullName(p.teacher) : '') ||
-            (linkedTeacher.id ? getTeacherFullName(linkedTeacher) : `BoM Teacher #${tId || ''}`),
+            (linkedTeacher.id
+              ? getTeacherFullName(linkedTeacher)
+              : `BoM Teacher #${tId || ''}`),
           tsc_number: p.tsc_number || linkedTeacher.tsc_number || '',
         };
       });
-  }, [payments, bomTeacherMap, teachers]);
+  }, [payments, bomTeacherMap, safeTeachers]);
 
   const totalBomPaid = useMemo(
     () => bomPayments.reduce((sum, item) => sum + Number(item.amount || 0), 0),
@@ -238,7 +285,9 @@ export default function TeacherPayrollSection({
     };
 
     try {
-      const res = await axios.post(endpoint, payload, authHeaders);
+      const res = await axios.post(endpoint, payload, { headers: authHeaders });
+      if (!mountedRef.current) return;
+
       const createdRecord = res.data?.payment || {
         id: res.data?.id || Date.now(),
         teacher_id: payForm.teacherId,
@@ -262,6 +311,7 @@ export default function TeacherPayrollSection({
         onPaymentRecorded(createdRecord);
       }
     } catch (err) {
+      if (!mountedRef.current) return;
       setFormError(
         err.response?.data?.detail ||
           err.response?.data?.message ||
@@ -269,7 +319,9 @@ export default function TeacherPayrollSection({
           'Failed to record BoM teacher payment.'
       );
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current) {
+        setSubmitting(false);
+      }
     }
   }
 
@@ -303,7 +355,9 @@ export default function TeacherPayrollSection({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="p-4 rounded-xl border border-[#c77dff]/60 bg-white">
-          <p className="text-[11px] font-bold uppercase text-[#5a189a]">BoM Teachers on Payroll</p>
+          <p className="text-[11px] font-bold uppercase text-[#5a189a]">
+            BoM Teachers on Payroll
+          </p>
           <p className="text-xl font-extrabold text-[#10002b] mt-1">{bomTeachers.length}</p>
         </div>
 
