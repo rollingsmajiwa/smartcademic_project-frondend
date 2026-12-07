@@ -5,6 +5,10 @@ import Pagination, { usePagination } from "./Pagination";
 const API_ORIGIN =
   import.meta.env.VITE_API_URL || "https://smartcademic-project.onrender.com";
 
+const REFRESH_URL =
+  import.meta.env.VITE_TOKEN_REFRESH_URL ||
+  `${API_ORIGIN}/api/accounts/token/refresh/`;
+
 const WORKER_CATEGORIES = [
   "Cook",
   "Groundsman",
@@ -16,7 +20,10 @@ const WORKER_CATEGORIES = [
 
 const EMPLOYMENT_TYPES = ["Contract", "Casual", "Permanent"];
 const WORKER_STATUSES = ["Active", "On Leave", "Inactive"];
+
+// Matches WorkerPayment.PaymentMethod choices in workers_app/models.py
 const PAYMENT_METHODS = ["M-Pesa", "Bank Transfer", "Cash"];
+
 const ADMIN_ROLES = new Set([
   "admin",
   "school_admin",
@@ -45,12 +52,24 @@ const EMPTY_PAY_FORM = {
   amount: "",
   pay_period: new Date().toISOString().slice(0, 7),
   payment_method: "M-Pesa",
+  stk_push: true,
+  phone_number: "",
   reference_code: "",
   notes: "",
 };
 
+const EMPTY_GEOFENCE_FORM = {
+  name: "Main School Campus",
+  latitude: "",
+  longitude: "",
+  radius_meters: "150",
+  max_accuracy_meters: "100",
+};
+
 const CONTROL_CLASS =
   "rounded-xl border border-[#c77dff]/60 bg-white px-3 py-2 text-sm font-medium text-[#10002b] focus:border-[#7b2cbf] focus:outline-none focus:ring-2 focus:ring-[#c77dff]/40";
+
+let activeRefreshPromise = null;
 
 function resolveRole(propRole, currentUser) {
   if (propRole) return String(propRole).trim().toLowerCase();
@@ -89,6 +108,61 @@ function getStoredToken(propToken) {
     localStorage.getItem("worker_access_token") ||
     ""
   );
+}
+
+function getStoredRefreshToken() {
+  return (
+    localStorage.getItem("refresh_token") ||
+    localStorage.getItem("refresh") ||
+    localStorage.getItem("worker_refresh_token") ||
+    ""
+  );
+}
+
+function saveRefreshedAccessToken(newAccess) {
+  if (!newAccess) return;
+  if (localStorage.getItem("access_token") !== null) {
+    localStorage.setItem("access_token", newAccess);
+  }
+  if (localStorage.getItem("access") !== null) {
+    localStorage.setItem("access", newAccess);
+  }
+  if (!localStorage.getItem("access_token") && !localStorage.getItem("access")) {
+    localStorage.setItem("access_token", newAccess);
+  }
+  if (localStorage.getItem("worker_access_token") !== null) {
+    localStorage.setItem("worker_access_token", newAccess);
+  }
+}
+
+async function refreshAccessToken() {
+  const refresh = getStoredRefreshToken();
+  if (!refresh) return "";
+
+  if (!activeRefreshPromise) {
+    activeRefreshPromise = (async () => {
+      try {
+        const res = await fetch(REFRESH_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh }),
+        });
+        if (!res.ok) return "";
+        const data = await res.json().catch(() => ({}));
+        const nextAccess = data.access || data.access_token || data.token || "";
+        if (nextAccess) {
+          saveRefreshedAccessToken(nextAccess);
+        }
+        return nextAccess;
+      } catch {
+        return "";
+      } finally {
+        activeRefreshPromise = null;
+      }
+    })();
+  }
+
+  return activeRefreshPromise;
 }
 
 function formatKes(value) {
@@ -136,27 +210,305 @@ function formatGeolocationError(err) {
   return err.message || "Unable to read GPS coordinates.";
 }
 
-async function apiRequest(url, { method = "GET", token = "", body = null } = {}) {
+async function apiRequest(
+  url,
+  { method = "GET", token = "", body = null, _retried = false } = {}
+) {
+  const activeToken = token || getStoredToken("");
   const headers = {
     "Content-Type": "application/json",
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
   };
+
   const res = await fetch(url, {
     method,
     headers,
     body: body ? JSON.stringify(body) : null,
   });
+
+  if (res.status === 401 && !_retried) {
+    const freshToken = await refreshAccessToken();
+    if (freshToken && freshToken !== activeToken) {
+      return apiRequest(url, {
+        method,
+        token: freshToken,
+        body,
+        _retried: true,
+      });
+    }
+  }
+
   if (res.status === 204) return {};
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.detail || data.message || `Request failed (${res.status})`);
+    if (res.status === 401) {
+      throw new Error(
+        data.detail ||
+          data.message ||
+          "Session expired or unauthorized (401). Please sign in again."
+      );
+    }
+    const detail =
+      data.detail ||
+      data.message ||
+      (typeof data === "object"
+        ? Object.values(data).flat().filter(Boolean).join(" ")
+        : "");
+    throw new Error(detail || `Request failed (${res.status})`);
   }
   return data;
 }
 
-function AdminWorkersView({ token, apiBase }) {
+function getPaymentStatusBadge(statusValue) {
+  const normalized = String(statusValue || "COMPLETED").toUpperCase();
+  if (normalized === "PENDING") {
+    return {
+      label: "Pending PIN",
+      className: "bg-amber-100 text-amber-800 border border-amber-300",
+    };
+  }
+  if (normalized === "FAILED") {
+    return {
+      label: "Failed",
+      className: "bg-red-100 text-red-800 border border-red-300",
+    };
+  }
+  return {
+    label: "Completed",
+    className: "bg-emerald-100 text-emerald-800 border border-emerald-300",
+  };
+}
+
+function AdminAttendancePanel({
+  token,
+  workers = [],
+  attendanceUrl = `${API_ORIGIN}/api/workers/attendance/`,
+}) {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [dateFilter, setDateFilter] = useState(todayIso);
+  const [workerFilter, setWorkerFilter] = useState("ALL");
+  const [logs, setLogs] = useState([]);
+  const [summary, setSummary] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  async function fetchAdminAttendance() {
+    setLoading(true);
+    setError("");
+    try {
+      const params = new URLSearchParams();
+      if (dateFilter) params.set("date", dateFilter);
+      if (workerFilter && workerFilter !== "ALL") {
+        params.set("worker_id", workerFilter);
+      }
+      const queryStr = params.toString();
+      const url = queryStr ? `${attendanceUrl}?${queryStr}` : attendanceUrl;
+
+      const data = await apiRequest(url, { token });
+      const rows = Array.isArray(data.logs) ? data.logs : [];
+      setLogs(rows);
+
+      if (data.summary) {
+        setSummary(data.summary);
+      } else {
+        const checkedIn = rows.filter((r) => Boolean(r.check_in_at)).length;
+        const checkedOut = rows.filter((r) => Boolean(r.check_out_at)).length;
+        const verified = rows.filter(
+          (r) =>
+            r.verification_status === "VERIFIED" || r.check_in_inside_geofence
+        ).length;
+        const flagged = rows.filter(
+          (r) => r.verification_status === "OUT_OF_BOUNDS"
+        ).length;
+        setSummary({
+          total_logs: rows.length,
+          checked_in: checkedIn,
+          checked_out: checkedOut,
+          still_on_duty: Math.max(0, checkedIn - checkedOut),
+          verified,
+          flagged,
+        });
+      }
+    } catch (err) {
+      setError(err.message || "Failed to load worker attendance logs.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    fetchAdminAttendance();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateFilter, workerFilter, attendanceUrl, token]);
+
+  const pager = usePagination(logs, 8);
+
+  return (
+    <section className="p-4 rounded-2xl border border-[#c77dff]/60 bg-white space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-bold text-[#10002b]">
+            Worker Attendance Logs & Daily Summary
+          </h3>
+          <p className="text-xs text-[#10002b]/75">
+            Filter geofenced check-ins and check-outs by date or worker
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            value={dateFilter}
+            onChange={(e) => {
+              setDateFilter(e.target.value);
+              pager.setPage(1);
+            }}
+            aria-label="Filter attendance by date"
+            className={CONTROL_CLASS}
+          />
+          {dateFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setDateFilter("");
+                pager.setPage(1);
+              }}
+              className="px-3 py-2 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff] text-xs font-bold text-[#5a189a] hover:bg-[#f3e8ff] cursor-pointer"
+            >
+              All Dates
+            </button>
+          )}
+          <select
+            value={workerFilter}
+            onChange={(e) => {
+              setWorkerFilter(e.target.value);
+              pager.setPage(1);
+            }}
+            aria-label="Filter attendance by worker"
+            className={CONTROL_CLASS}
+          >
+            <option value="ALL">All Workers</option>
+            {workers.map((w) => (
+              <option key={w.id} value={String(w.id)}>
+                {w.full_name} ({w.staff_no})
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={fetchAdminAttendance}
+            className="px-3.5 py-2 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff] text-xs font-bold text-[#5a189a] hover:bg-[#f3e8ff] cursor-pointer"
+          >
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {summary && (
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="p-3 rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]">
+            <p className="text-[11px] font-bold uppercase text-[#5a189a]">Total Logs</p>
+            <p className="text-lg font-bold text-[#10002b] mt-0.5">{summary.total_logs}</p>
+          </div>
+          <div className="p-3 rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]">
+            <p className="text-[11px] font-bold uppercase text-[#5a189a]">Checked In</p>
+            <p className="text-lg font-bold text-emerald-700 mt-0.5">{summary.checked_in}</p>
+          </div>
+          <div className="p-3 rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]">
+            <p className="text-[11px] font-bold uppercase text-[#5a189a]">On Duty</p>
+            <p className="text-lg font-bold text-amber-700 mt-0.5">{summary.still_on_duty}</p>
+          </div>
+          <div className="p-3 rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]">
+            <p className="text-[11px] font-bold uppercase text-[#5a189a]">Verified</p>
+            <p className="text-lg font-bold text-emerald-700 mt-0.5">{summary.verified}</p>
+          </div>
+          <div className="p-3 rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]">
+            <p className="text-[11px] font-bold uppercase text-[#5a189a]">Flagged</p>
+            <p className="text-lg font-bold text-red-700 mt-0.5">{summary.flagged}</p>
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div className="p-3 rounded-xl border border-red-300 bg-red-50 text-xs font-semibold text-red-700">
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <p className="text-xs font-medium text-[#10002b]/75">Loading attendance logs...</p>
+      ) : logs.length === 0 ? (
+        <p className="text-xs font-medium text-[#10002b]/75">
+          No attendance logs found for the selected filter.
+        </p>
+      ) : (
+        <div className="space-y-3">
+          <div className="overflow-x-auto rounded-xl border border-[#c77dff]/40">
+            <table className="w-full text-left text-sm text-[#10002b]">
+              <thead className="bg-[#faf5ff] border-b border-[#c77dff]/60 text-xs font-bold text-[#10002b]">
+                <tr>
+                  <th className="p-3">Date</th>
+                  <th className="p-3">Worker</th>
+                  <th className="p-3">Clock In</th>
+                  <th className="p-3">Clock Out</th>
+                  <th className="p-3">Hours</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3">Note</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pager.pageItems.map((row) => {
+                  const isFlagged = row.verification_status === "OUT_OF_BOUNDS";
+                  return (
+                    <tr
+                      key={row.id}
+                      className="border-b border-[#c77dff]/20 last:border-b-0 hover:bg-[#faf5ff]/60"
+                    >
+                      <td className="p-3 font-semibold whitespace-nowrap">{row.work_date}</td>
+                      <td className="p-3">
+                        <div className="font-semibold">{row.worker_name || "-"}</div>
+                        <div className="text-[11px] text-[#10002b]/65">
+                          {row.staff_no || ""}
+                        </div>
+                      </td>
+                      <td className="p-3 text-xs whitespace-nowrap">
+                        {formatTime(row.check_in_at)}
+                      </td>
+                      <td className="p-3 text-xs whitespace-nowrap">
+                        {formatTime(row.check_out_at)}
+                      </td>
+                      <td className="p-3 font-bold text-[#5a189a]">
+                        {row.hours_worked ?? "-"}
+                      </td>
+                      <td className="p-3 whitespace-nowrap">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                            isFlagged
+                              ? "bg-red-100 text-red-800 border border-red-300"
+                              : "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                          }`}
+                        >
+                          {row.verification_status || "VERIFIED"}
+                        </span>
+                      </td>
+                      <td className="p-3 text-xs">{row.notes || "-"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <Pagination pager={pager} unit="Logs" />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function AdminWorkersView({ token, apiBase, attendanceUrl }) {
   const [workers, setWorkers] = useState([]);
   const [payments, setPayments] = useState([]);
+  const [geofence, setGeofence] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -175,21 +527,31 @@ function AdminWorkersView({ token, apiBase }) {
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState("");
 
+  const [queryingPaymentId, setQueryingPaymentId] = useState(null);
+
+  const [geofenceOpen, setGeofenceOpen] = useState(false);
+  const [geofenceForm, setGeofenceForm] = useState(EMPTY_GEOFENCE_FORM);
+  const [savingGeofence, setSavingGeofence] = useState(false);
+  const [locatingGps, setLocatingGps] = useState(false);
+  const [geofenceError, setGeofenceError] = useState("");
+
   const [deletingId, setDeletingId] = useState(null);
 
   async function loadWorkersAndPayments() {
     setLoading(true);
     setError("");
     try {
-      const [workersRes, paymentsRes] = await Promise.all([
+      const [workersRes, paymentsRes, geofenceRes] = await Promise.all([
         apiRequest(apiBase, { token }),
         apiRequest(`${apiBase}payments/`, { token }).catch(() => ({ payments: [] })),
+        apiRequest(`${apiBase}geofence/`, { token }).catch(() => ({ geofence: null })),
       ]);
       const list = Array.isArray(workersRes)
         ? workersRes
         : workersRes.workers || workersRes.results || [];
       setWorkers(list);
       setPayments(Array.isArray(paymentsRes.payments) ? paymentsRes.payments : []);
+      setGeofence(geofenceRes?.geofence || null);
     } catch (err) {
       setError(err.message || "Could not load workers directory.");
     } finally {
@@ -263,10 +625,86 @@ function AdminWorkersView({ token, apiBase }) {
       ...EMPTY_PAY_FORM,
       worker,
       amount: worker.monthly_pay ? String(Number(worker.monthly_pay)) : "",
-      notes: worker.phone_number ? `Phone: ${worker.phone_number}` : "",
+      payment_method: "M-Pesa",
+      stk_push: Boolean(worker.phone_number),
+      phone_number: worker.phone_number || "",
+      notes: "",
     });
     setPayError("");
     setPayModalOpen(true);
+  }
+
+  function openGeofenceModal() {
+    setGeofenceForm({
+      name: geofence?.name || "Main School Campus",
+      latitude: geofence?.latitude != null ? String(geofence.latitude) : "",
+      longitude: geofence?.longitude != null ? String(geofence.longitude) : "",
+      radius_meters:
+        geofence?.radius_meters != null ? String(geofence.radius_meters) : "150",
+      max_accuracy_meters:
+        geofence?.max_accuracy_meters != null
+          ? String(geofence.max_accuracy_meters)
+          : "100",
+    });
+    setGeofenceError("");
+    setGeofenceOpen(true);
+  }
+
+  async function handleFillCurrentGps() {
+    setGeofenceError("");
+    setLocatingGps(true);
+    try {
+      const pos = await getCurrentPositionAsync();
+      setGeofenceForm((prev) => ({
+        ...prev,
+        latitude: String(Number(pos.coords.latitude.toFixed(6))),
+        longitude: String(Number(pos.coords.longitude.toFixed(6))),
+        max_accuracy_meters:
+          typeof pos.coords.accuracy === "number"
+            ? String(Math.max(50, Math.round(pos.coords.accuracy)))
+            : prev.max_accuracy_meters,
+      }));
+    } catch (err) {
+      setGeofenceError(
+        err && typeof err.code === "number"
+          ? formatGeolocationError(err)
+          : err.message || "Could not read GPS location."
+      );
+    } finally {
+      setLocatingGps(false);
+    }
+  }
+
+  async function handleSaveGeofence(e) {
+    e.preventDefault();
+    setGeofenceError("");
+    setNotice("");
+    setSavingGeofence(true);
+    try {
+      const res = await apiRequest(`${apiBase}geofence/`, {
+        method: "PUT",
+        token,
+        body: {
+          name: geofenceForm.name.trim() || "Main School Campus",
+          latitude: Number(geofenceForm.latitude),
+          longitude: Number(geofenceForm.longitude),
+          radius_meters: Number(geofenceForm.radius_meters),
+          max_accuracy_meters:
+            geofenceForm.max_accuracy_meters === ""
+              ? null
+              : Number(geofenceForm.max_accuracy_meters),
+        },
+      });
+      setGeofence(res.geofence || null);
+      setNotice(
+        `Saved active school geofence "${res.geofence?.name || geofenceForm.name}".`
+      );
+      setGeofenceOpen(false);
+    } catch (err) {
+      setGeofenceError(err.message || "Failed to save school geofence.");
+    } finally {
+      setSavingGeofence(false);
+    }
   }
 
   async function handleSaveWorker(e) {
@@ -302,7 +740,9 @@ function AdminWorkersView({ token, apiBase }) {
         });
         const record = updated.worker || updated;
         setWorkers((prev) =>
-          prev.map((item) => (item.id === form.id ? { ...item, ...record, id: form.id } : item))
+          prev.map((item) =>
+            item.id === form.id ? { ...item, ...record, id: form.id } : item
+          )
         );
         setNotice(`Updated ${payload.full_name}.`);
       } else {
@@ -335,6 +775,15 @@ function AdminWorkersView({ token, apiBase }) {
     if (!payForm.worker) return;
     setPayError("");
     setNotice("");
+
+    const shouldSendStk =
+      payForm.payment_method === "M-Pesa" && Boolean(payForm.stk_push);
+
+    if (shouldSendStk && !payForm.phone_number.trim()) {
+      setPayError("Enter a phone number to send the M-Pesa STK Push prompt.");
+      return;
+    }
+
     setPaying(true);
 
     try {
@@ -342,9 +791,11 @@ function AdminWorkersView({ token, apiBase }) {
         method: "POST",
         token,
         body: {
-          amount: payForm.amount,
+          amount: Number(payForm.amount),
           pay_period: payForm.pay_period.trim(),
           payment_method: payForm.payment_method,
+          stk_push: shouldSendStk,
+          phone_number: payForm.phone_number.trim(),
           reference_code: payForm.reference_code.trim(),
           notes: payForm.notes.trim(),
         },
@@ -357,14 +808,44 @@ function AdminWorkersView({ token, apiBase }) {
           prev.map((w) => (w.id === res.worker.id ? res.worker : w))
         );
       }
+      const customerMsg = res.stk_push?.CustomerMessage
+        ? ` (${res.stk_push.CustomerMessage})`
+        : "";
       setNotice(
-        `Paid KES ${formatKes(payForm.amount)} to ${payForm.worker.full_name} (${res.payment?.reference_code || "Recorded"}).`
+        shouldSendStk
+          ? `STK Push sent for KES ${formatKes(payForm.amount)} (${payForm.worker.full_name})${customerMsg}. Click Query M-Pesa or Refresh after PIN entry.`
+          : `Paid KES ${formatKes(payForm.amount)} to ${payForm.worker.full_name} (${res.payment?.reference_code || "Recorded"}).`
       );
       setPayModalOpen(false);
     } catch (err) {
-      setPayError(err.message || "Failed to record worker payment.");
+      setPayError(err.message || "Failed to process worker payment.");
     } finally {
       setPaying(false);
+    }
+  }
+
+  async function handleQueryPaymentStatus(pmt) {
+    setError("");
+    setNotice("");
+    setQueryingPaymentId(pmt.id);
+    try {
+      const res = await apiRequest(`${apiBase}payments/${pmt.id}/query-status/`, {
+        method: "POST",
+        token,
+      });
+      if (res.payment) {
+        setPayments((prev) =>
+          prev.map((item) => (item.id === res.payment.id ? res.payment : item))
+        );
+      }
+      setNotice(
+        res.detail ||
+          `Checked M-Pesa status for ${pmt.worker_name}: ${res.payment?.status || "Updated"}.`
+      );
+    } catch (err) {
+      setError(err.message || "Failed to query M-Pesa payment status.");
+    } finally {
+      setQueryingPaymentId(null);
     }
   }
 
@@ -402,6 +883,14 @@ function AdminWorkersView({ token, apiBase }) {
     }
   }
 
+  const stkActive =
+    payForm.payment_method === "M-Pesa" && Boolean(payForm.stk_push);
+
+  const statedPayNumeric =
+    payForm.worker?.monthly_pay != null
+      ? Number(payForm.worker.monthly_pay)
+      : null;
+
   return (
     <div className="max-w-6xl mx-auto space-y-6 text-[#10002b]">
       <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff]">
@@ -409,10 +898,20 @@ function AdminWorkersView({ token, apiBase }) {
           <h2 className="text-xl font-bold text-[#10002b]">School Workers & Payroll</h2>
           <p className="text-xs font-medium text-[#10002b]/80 mt-1">
             Manage cooks, groundsmen, watchmen/security, cleaners, drivers, and support staff
+            {geofence
+              ? ` · Geofence: ${geofence.name} (${geofence.radius_meters}m)`
+              : " · Geofence not configured yet"}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={openGeofenceModal}
+            className="px-3.5 py-2 rounded-xl border border-[#c77dff]/60 bg-white text-xs font-bold text-[#10002b] hover:bg-[#f3e8ff] cursor-pointer"
+          >
+            {geofence ? "Edit Geofence" : "Set Geofence"}
+          </button>
           <button
             type="button"
             onClick={loadWorkersAndPayments}
@@ -574,7 +1073,9 @@ function AdminWorkersView({ token, apiBase }) {
                         )}
                       </td>
                       <td className="p-3 whitespace-nowrap">
-                        <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${statusBadge}`}>
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-xs font-bold ${statusBadge}`}
+                        >
                           {worker.status || "Active"}
                         </span>
                       </td>
@@ -629,7 +1130,21 @@ function AdminWorkersView({ token, apiBase }) {
       )}
 
       <section className="p-4 rounded-2xl border border-[#c77dff]/60 bg-white space-y-3">
-        <h3 className="text-sm font-bold text-[#10002b]">Recent Worker Payments</h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-[#10002b]">Recent Worker Payments</h3>
+          {payments.some(
+            (p) => String(p.status || "").toUpperCase() === "PENDING"
+          ) && (
+            <button
+              type="button"
+              onClick={loadWorkersAndPayments}
+              className="text-xs font-bold text-[#5a189a] hover:underline cursor-pointer"
+            >
+              Refresh All
+            </button>
+          )}
+        </div>
+
         {payments.length === 0 ? (
           <p className="text-xs font-medium text-[#10002b]/75">
             No worker payments recorded yet.
@@ -640,32 +1155,78 @@ function AdminWorkersView({ token, apiBase }) {
               <table className="w-full text-left text-sm text-[#10002b]">
                 <thead className="bg-[#faf5ff] border-b border-[#c77dff]/60 text-xs font-bold text-[#10002b]">
                   <tr>
-                    <th className="p-3">Reference</th>
+                    <th className="p-3">Reference / Receipt</th>
                     <th className="p-3">Worker</th>
                     <th className="p-3">Period</th>
                     <th className="p-3">Method</th>
                     <th className="p-3">Amount</th>
-                    <th className="p-3">Notes</th>
+                    <th className="p-3">Status</th>
+                    <th className="p-3">Notes / M-Pesa Result</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {paymentsPager.pageItems.map((pmt) => (
-                    <tr
-                      key={pmt.id}
-                      className="border-b border-[#c77dff]/20 last:border-b-0 hover:bg-[#faf5ff]/60"
-                    >
-                      <td className="p-3 font-mono text-xs font-semibold">
-                        {pmt.reference_code}
-                      </td>
-                      <td className="p-3 font-semibold">{pmt.worker_name}</td>
-                      <td className="p-3 text-xs">{pmt.pay_period}</td>
-                      <td className="p-3 text-xs">{pmt.payment_method}</td>
-                      <td className="p-3 font-bold text-emerald-700">
-                        KES {formatKes(pmt.amount)}
-                      </td>
-                      <td className="p-3 text-xs">{pmt.notes || "-"}</td>
-                    </tr>
-                  ))}
+                  {paymentsPager.pageItems.map((pmt) => {
+                    const isPending =
+                      String(pmt.status || "").toUpperCase() === "PENDING";
+                    const badge = getPaymentStatusBadge(pmt.status);
+                    const primaryRef = pmt.mpesa_receipt || pmt.reference_code || "-";
+                    const showCheckoutSub =
+                      pmt.checkout_request_id &&
+                      pmt.checkout_request_id !== primaryRef;
+
+                    return (
+                      <tr
+                        key={pmt.id}
+                        className="border-b border-[#c77dff]/20 last:border-b-0 hover:bg-[#faf5ff]/60"
+                      >
+                        <td className="p-3 font-mono text-xs font-semibold whitespace-nowrap">
+                          <div>{primaryRef}</div>
+                          {showCheckoutSub && (
+                            <div className="text-[10px] font-normal text-[#10002b]/60">
+                              STK: {pmt.checkout_request_id}
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-3 font-semibold">{pmt.worker_name}</td>
+                        <td className="p-3 text-xs whitespace-nowrap">{pmt.pay_period}</td>
+                        <td className="p-3 text-xs whitespace-nowrap">
+                          {pmt.payment_method}
+                        </td>
+                        <td className="p-3 font-bold text-emerald-700 whitespace-nowrap">
+                          KES {formatKes(pmt.amount)}
+                        </td>
+                        <td className="p-3 whitespace-nowrap">
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${badge.className}`}
+                            >
+                              {badge.label}
+                            </span>
+                            {isPending && (
+                              <button
+                                type="button"
+                                disabled={queryingPaymentId === pmt.id}
+                                onClick={() => handleQueryPaymentStatus(pmt)}
+                                className="px-2 py-0.5 rounded-md border border-[#c77dff] bg-[#faf5ff] text-[11px] font-bold text-[#5a189a] hover:bg-[#f3e8ff] disabled:opacity-50 cursor-pointer"
+                              >
+                                {queryingPaymentId === pmt.id
+                                  ? "Checking..."
+                                  : "Query M-Pesa"}
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                        <td className="p-3 text-xs">
+                          <div>{pmt.notes || "-"}</div>
+                          {pmt.result_desc && (
+                            <div className="text-[11px] text-[#10002b]/65 mt-0.5">
+                              {pmt.result_desc}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -673,6 +1234,153 @@ function AdminWorkersView({ token, apiBase }) {
           </div>
         )}
       </section>
+
+      <AdminAttendancePanel
+        attendanceUrl={attendanceUrl}
+        token={token}
+        workers={workers}
+      />
+
+      {geofenceOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#10002b]/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Configure campus geofence"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[#c77dff] bg-white p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#c77dff]/30 pb-3">
+              <div>
+                <h3 className="text-lg font-bold text-[#10002b]">Campus Geofence</h3>
+                <p className="text-xs text-[#10002b]/75">
+                  Workers must be inside this radius to clock in or out
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGeofenceOpen(false)}
+                className="text-xs font-bold text-[#5a189a] hover:underline cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveGeofence} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold mb-1">Geofence Name *</label>
+                <input
+                  type="text"
+                  value={geofenceForm.name}
+                  onChange={(e) =>
+                    setGeofenceForm((p) => ({ ...p, name: e.target.value }))
+                  }
+                  className={`${CONTROL_CLASS} w-full`}
+                  required
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={locatingGps}
+                  onClick={handleFillCurrentGps}
+                  className="px-3 py-1.5 rounded-lg border border-[#c77dff] bg-[#faf5ff] text-xs font-bold text-[#5a189a] hover:bg-[#f3e8ff] disabled:opacity-60 cursor-pointer"
+                >
+                  {locatingGps ? "Reading GPS..." : "Use Current GPS"}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold mb-1">Latitude *</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={geofenceForm.latitude}
+                    onChange={(e) =>
+                      setGeofenceForm((p) => ({ ...p, latitude: e.target.value }))
+                    }
+                    placeholder="-1.1748"
+                    className={`${CONTROL_CLASS} w-full`}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold mb-1">Longitude *</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={geofenceForm.longitude}
+                    onChange={(e) =>
+                      setGeofenceForm((p) => ({ ...p, longitude: e.target.value }))
+                    }
+                    placeholder="36.8304"
+                    className={`${CONTROL_CLASS} w-full`}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold mb-1">Radius (meters) *</label>
+                  <input
+                    type="number"
+                    min="15"
+                    max="5000"
+                    step="1"
+                    value={geofenceForm.radius_meters}
+                    onChange={(e) =>
+                      setGeofenceForm((p) => ({ ...p, radius_meters: e.target.value }))
+                    }
+                    className={`${CONTROL_CLASS} w-full`}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold mb-1">Max Accuracy (m)</label>
+                  <input
+                    type="number"
+                    min="5"
+                    max="2000"
+                    step="1"
+                    value={geofenceForm.max_accuracy_meters}
+                    onChange={(e) =>
+                      setGeofenceForm((p) => ({
+                        ...p,
+                        max_accuracy_meters: e.target.value,
+                      }))
+                    }
+                    placeholder="100"
+                    className={`${CONTROL_CLASS} w-full`}
+                  />
+                </div>
+              </div>
+
+              {geofenceError && (
+                <p className="text-xs font-semibold text-red-700">{geofenceError}</p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setGeofenceOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff] text-xs font-bold text-[#10002b] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingGeofence}
+                  className="px-4 py-2 rounded-xl bg-[#7b2cbf] text-white text-xs font-bold hover:bg-[#5a189a] disabled:opacity-60 cursor-pointer"
+                >
+                  {savingGeofence ? "Saving..." : "Save Geofence"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {modalOpen && (
         <div
@@ -695,7 +1403,10 @@ function AdminWorkersView({ token, apiBase }) {
               </button>
             </div>
 
-            <form onSubmit={handleSaveWorker} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <form
+              onSubmit={handleSaveWorker}
+              className="grid grid-cols-1 sm:grid-cols-2 gap-4"
+            >
               <div>
                 <label className="block text-xs font-bold mb-1">Full Name *</label>
                 <input
@@ -739,7 +1450,9 @@ function AdminWorkersView({ token, apiBase }) {
                 <label className="block text-xs font-bold mb-1">Employment Type</label>
                 <select
                   value={form.employment_type}
-                  onChange={(e) => setForm((p) => ({ ...p, employment_type: e.target.value }))}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, employment_type: e.target.value }))
+                  }
                   className={`${CONTROL_CLASS} w-full`}
                 >
                   {EMPLOYMENT_TYPES.map((t) => (
@@ -766,7 +1479,9 @@ function AdminWorkersView({ token, apiBase }) {
                 <input
                   type="tel"
                   value={form.phone_number}
-                  onChange={(e) => setForm((p) => ({ ...p, phone_number: e.target.value }))}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, phone_number: e.target.value }))
+                  }
                   placeholder="e.g. 0712345678"
                   className={`${CONTROL_CLASS} w-full`}
                 />
@@ -790,7 +1505,9 @@ function AdminWorkersView({ token, apiBase }) {
                   min="0"
                   step="1"
                   value={form.monthly_pay}
-                  onChange={(e) => setForm((p) => ({ ...p, monthly_pay: e.target.value }))}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, monthly_pay: e.target.value }))
+                  }
                   placeholder="e.g. 18000"
                   className={`${CONTROL_CLASS} w-full`}
                 />
@@ -801,7 +1518,9 @@ function AdminWorkersView({ token, apiBase }) {
                 <input
                   type="date"
                   value={form.date_joined}
-                  onChange={(e) => setForm((p) => ({ ...p, date_joined: e.target.value }))}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, date_joined: e.target.value }))
+                  }
                   className={`${CONTROL_CLASS} w-full`}
                 />
               </div>
@@ -822,7 +1541,9 @@ function AdminWorkersView({ token, apiBase }) {
               </div>
 
               {formError && (
-                <p className="sm:col-span-2 text-xs font-semibold text-red-700">{formError}</p>
+                <p className="sm:col-span-2 text-xs font-semibold text-red-700">
+                  {formError}
+                </p>
               )}
 
               <div className="sm:col-span-2 flex justify-end gap-2 pt-2">
@@ -858,7 +1579,8 @@ function AdminWorkersView({ token, apiBase }) {
               <div>
                 <h3 className="text-lg font-bold text-[#10002b]">Pay Worker</h3>
                 <p className="text-xs text-[#10002b]/75">
-                  {payForm.worker.full_name} ({payForm.worker.staff_no} · {payForm.worker.category})
+                  {payForm.worker.full_name} ({payForm.worker.staff_no} ·{" "}
+                  {payForm.worker.category})
                 </p>
               </div>
               <button
@@ -868,6 +1590,32 @@ function AdminWorkersView({ token, apiBase }) {
               >
                 Close
               </button>
+            </div>
+
+            <div className="rounded-xl border border-[#c77dff]/50 bg-[#faf5ff] p-3 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-bold uppercase text-[#5a189a]">
+                  Stated Monthly Pay
+                </p>
+                <p className="text-sm font-extrabold text-emerald-700 mt-0.5">
+                  KES {formatKes(payForm.worker.monthly_pay)}
+                </p>
+              </div>
+              {statedPayNumeric !== null &&
+                Number(payForm.amount) !== statedPayNumeric && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPayForm((p) => ({
+                        ...p,
+                        amount: String(statedPayNumeric),
+                      }))
+                    }
+                    className="px-2.5 py-1 rounded-lg border border-[#c77dff] bg-white text-[11px] font-bold text-[#5a189a] hover:bg-[#f3e8ff] cursor-pointer"
+                  >
+                    Use Stated Pay
+                  </button>
+                )}
             </div>
 
             <form onSubmit={handlePaySubmit} className="space-y-3">
@@ -889,7 +1637,9 @@ function AdminWorkersView({ token, apiBase }) {
                 <input
                   type="text"
                   value={payForm.pay_period}
-                  onChange={(e) => setPayForm((p) => ({ ...p, pay_period: e.target.value }))}
+                  onChange={(e) =>
+                    setPayForm((p) => ({ ...p, pay_period: e.target.value }))
+                  }
                   placeholder="e.g. 2026-12"
                   className={`${CONTROL_CLASS} w-full`}
                   required
@@ -900,7 +1650,13 @@ function AdminWorkersView({ token, apiBase }) {
                 <label className="block text-xs font-bold mb-1">Payment Method</label>
                 <select
                   value={payForm.payment_method}
-                  onChange={(e) => setPayForm((p) => ({ ...p, payment_method: e.target.value }))}
+                  onChange={(e) =>
+                    setPayForm((p) => ({
+                      ...p,
+                      payment_method: e.target.value,
+                      stk_push: e.target.value === "M-Pesa" ? p.stk_push : false,
+                    }))
+                  }
                   className={`${CONTROL_CLASS} w-full`}
                 >
                   {PAYMENT_METHODS.map((m) => (
@@ -911,6 +1667,40 @@ function AdminWorkersView({ token, apiBase }) {
                 </select>
               </div>
 
+              {payForm.payment_method === "M-Pesa" && (
+                <div className="rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]/70 p-3 space-y-2.5">
+                  <label className="flex items-center gap-2 text-xs font-bold text-[#10002b] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(payForm.stk_push)}
+                      onChange={(e) =>
+                        setPayForm((p) => ({ ...p, stk_push: e.target.checked }))
+                      }
+                      className="rounded border-[#c77dff]"
+                    />
+                    Send M-Pesa STK Push PIN prompt
+                  </label>
+
+                  {payForm.stk_push && (
+                    <div>
+                      <label className="block text-xs font-bold mb-1">
+                        Prompt Phone Number (2547... / 07...) *
+                      </label>
+                      <input
+                        type="tel"
+                        value={payForm.phone_number}
+                        onChange={(e) =>
+                          setPayForm((p) => ({ ...p, phone_number: e.target.value }))
+                        }
+                        placeholder="e.g. 0712345678"
+                        className={`${CONTROL_CLASS} w-full`}
+                        required={stkActive}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-bold mb-1">
                   Transaction / Receipt Reference (optional)
@@ -918,7 +1708,9 @@ function AdminWorkersView({ token, apiBase }) {
                 <input
                   type="text"
                   value={payForm.reference_code}
-                  onChange={(e) => setPayForm((p) => ({ ...p, reference_code: e.target.value }))}
+                  onChange={(e) =>
+                    setPayForm((p) => ({ ...p, reference_code: e.target.value }))
+                  }
                   placeholder="Auto-generated if left blank"
                   className={`${CONTROL_CLASS} w-full`}
                 />
@@ -952,7 +1744,13 @@ function AdminWorkersView({ token, apiBase }) {
                   disabled={paying}
                   className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
                 >
-                  {paying ? "Recording..." : "Record Payment"}
+                  {paying
+                    ? stkActive
+                      ? "Sending STK Push..."
+                      : "Recording..."
+                    : stkActive
+                    ? `Send STK Push (KES ${formatKes(payForm.amount)})`
+                    : "Record Payment"}
                 </button>
               </div>
             </form>
@@ -1038,10 +1836,14 @@ function WorkerPortalView({
         body: { username: username.trim(), password },
       });
       const accessToken = data.access || data.access_token || data.token || "";
+      const refreshToken = data.refresh || data.refresh_token || "";
       if (!accessToken) {
         throw new Error("Login succeeded but no access token was returned.");
       }
       localStorage.setItem("worker_access_token", accessToken);
+      if (refreshToken) {
+        localStorage.setItem("worker_refresh_token", refreshToken);
+      }
       setToken(accessToken);
       setPassword("");
     } catch (err) {
@@ -1092,6 +1894,7 @@ function WorkerPortalView({
 
   function handleLogout() {
     localStorage.removeItem("worker_access_token");
+    localStorage.removeItem("worker_refresh_token");
     setToken("");
     setLogs([]);
     setGpsPreview(null);
@@ -1499,7 +2302,13 @@ export default function WorkersSection({
   const isAdmin = ADMIN_ROLES.has(effectiveRole);
 
   if (isAdmin) {
-    return <AdminWorkersView token={token} apiBase={apiBase} />;
+    return (
+      <AdminWorkersView
+        token={token}
+        apiBase={apiBase}
+        attendanceUrl={attendanceUrl}
+      />
+    );
   }
 
   return (

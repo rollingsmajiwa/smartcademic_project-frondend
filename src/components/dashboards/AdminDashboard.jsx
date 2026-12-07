@@ -662,6 +662,52 @@ export default function AdminDashboard() {
       alert(`Failed to delete ${role}.`);
     }
   };
+  useEffect(() => {
+      const refreshUrl =
+        import.meta.env.VITE_TOKEN_REFRESH_URL ||
+        `${API_ORIGIN}/api/accounts/token/refresh/`;
+
+      const interceptorId = axios.interceptors.response.use(
+        (response) => response,
+        async (error) => {
+          const originalRequest = error.config;
+          if (
+            error.response?.status === 401 &&
+            originalRequest &&
+            !originalRequest._retry
+          ) {
+            originalRequest._retry = true;
+            const refresh =
+              localStorage.getItem("refresh_token") ||
+              localStorage.getItem("refresh") ||
+              "";
+            if (refresh) {
+              try {
+                const refreshRes = await axios.post(refreshUrl, { refresh });
+                const nextAccess =
+                  refreshRes.data?.access || refreshRes.data?.access_token;
+                if (nextAccess) {
+                  localStorage.setItem("access_token", nextAccess);
+                  localStorage.setItem("access", nextAccess);
+                  originalRequest.headers = {
+                    ...(originalRequest.headers || {}),
+                    Authorization: `Bearer ${nextAccess}`,
+                  };
+                  return axios(originalRequest);
+                }
+              } catch {
+                // Fall through to standard error handling
+              }
+            }
+          }
+          return Promise.reject(error);
+        }
+      );
+
+      return () => {
+        axios.interceptors.response.eject(interceptorId);
+      };
+    }, []);
 
   const renderApprovalBadge = (record) => {
     const acc = getLinkedAccount(record);
