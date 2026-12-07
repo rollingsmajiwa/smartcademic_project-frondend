@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { jwtDecode } from "jwt-decode";
 import Pagination, { usePagination } from "./Pagination";
 
@@ -230,7 +230,7 @@ function formatGeolocationError(err) {
 
 async function apiRequest(
   url,
-  { method = "GET", token = "", body = null, _retried = false } = {}
+  { method = "GET", token = "", body = null, signal = null, _retried = false } = {}
 ) {
   const activeToken = token || getStoredToken("");
   const headers = {
@@ -242,6 +242,7 @@ async function apiRequest(
     method,
     headers,
     body: body ? JSON.stringify(body) : null,
+    signal,
   });
 
   if (res.status === 401 && !_retried) {
@@ -251,6 +252,7 @@ async function apiRequest(
         method,
         token: freshToken,
         body,
+        signal,
         _retried: true,
       });
     }
@@ -317,9 +319,27 @@ function AdminAttendancePanel({
   const [savingOverride, setSavingOverride] = useState(false);
   const [overrideError, setOverrideError] = useState("");
 
-  async function fetchAdminAttendance() {
-    setLoading(true);
-    setError("");
+  const mountedRef = useRef(true);
+  const abortRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (abortRef.current) abortRef.current.abort();
+    };
+  }, []);
+
+  const fetchAdminAttendance = useCallback(async () => {
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    if (mountedRef.current) {
+      setLoading(true);
+      setError("");
+    }
+
     try {
       const params = new URLSearchParams();
       if (dateFilter) params.set("date", dateFilter);
@@ -329,7 +349,9 @@ function AdminAttendancePanel({
       const queryStr = params.toString();
       const url = queryStr ? `${attendanceUrl}?${queryStr}` : attendanceUrl;
 
-      const data = await apiRequest(url, { token });
+      const data = await apiRequest(url, { token, signal: controller.signal });
+      if (!mountedRef.current || controller.signal.aborted) return;
+
       const rows = Array.isArray(data.logs) ? data.logs : [];
       setLogs(rows);
 
@@ -355,16 +377,18 @@ function AdminAttendancePanel({
         });
       }
     } catch (err) {
+      if (err?.name === "AbortError" || !mountedRef.current) return;
       setError(err.message || "Failed to load worker attendance logs.");
     } finally {
-      setLoading(false);
+      if (mountedRef.current && !controller.signal.aborted) {
+        setLoading(false);
+      }
     }
-  }
+  }, [attendanceUrl, dateFilter, token, workerFilter]);
 
   useEffect(() => {
     fetchAdminAttendance();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateFilter, workerFilter, attendanceUrl, token]);
+  }, [fetchAdminAttendance]);
 
   const pager = usePagination(logs, 8);
 
@@ -418,13 +442,15 @@ function AdminAttendancePanel({
           notes: overrideForm.notes.trim(),
         },
       });
+      if (!mountedRef.current) return;
       setOverrideOpen(false);
       setNotice("Saved worker attendance record.");
       await fetchAdminAttendance();
     } catch (err) {
+      if (!mountedRef.current) return;
       setOverrideError(err.message || "Failed to save attendance override.");
     } finally {
-      setSavingOverride(false);
+      if (mountedRef.current) setSavingOverride(false);
     }
   }
 
@@ -802,15 +828,40 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
 
   const [deletingId, setDeletingId] = useState(null);
 
-  async function loadWorkersAndPayments() {
-    setLoading(true);
-    setError("");
+  const mountedRef = useRef(true);
+  const abortRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (abortRef.current) abortRef.current.abort();
+    };
+  }, []);
+
+  const loadWorkersAndPayments = useCallback(async () => {
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    if (mountedRef.current) {
+      setLoading(true);
+      setError("");
+    }
+
     try {
       const [workersRes, paymentsRes, geofenceRes] = await Promise.all([
-        apiRequest(apiBase, { token }),
-        apiRequest(`${apiBase}payments/`, { token }).catch(() => ({ payments: [] })),
-        apiRequest(`${apiBase}geofence/`, { token }).catch(() => ({ geofence: null })),
+        apiRequest(apiBase, { token, signal: controller.signal }),
+        apiRequest(`${apiBase}payments/`, { token, signal: controller.signal }).catch(
+          () => ({ payments: [] })
+        ),
+        apiRequest(`${apiBase}geofence/`, { token, signal: controller.signal }).catch(
+          () => ({ geofence: null })
+        ),
       ]);
+
+      if (!mountedRef.current || controller.signal.aborted) return;
+
       const list = Array.isArray(workersRes)
         ? workersRes
         : workersRes.workers || workersRes.results || [];
@@ -818,16 +869,18 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
       setPayments(Array.isArray(paymentsRes.payments) ? paymentsRes.payments : []);
       setGeofence(geofenceRes?.geofence || null);
     } catch (err) {
+      if (err?.name === "AbortError" || !mountedRef.current) return;
       setError(err.message || "Could not load workers directory.");
     } finally {
-      setLoading(false);
+      if (mountedRef.current && !controller.signal.aborted) {
+        setLoading(false);
+      }
     }
-  }
+  }, [apiBase, token]);
 
   useEffect(() => {
     loadWorkersAndPayments();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiBase, token]);
+  }, [loadWorkersAndPayments]);
 
   const filteredWorkers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -920,6 +973,7 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
     setLocatingGps(true);
     try {
       const pos = await getCurrentPositionAsync();
+      if (!mountedRef.current) return;
       setGeofenceForm((prev) => ({
         ...prev,
         latitude: String(Number(pos.coords.latitude.toFixed(6))),
@@ -930,13 +984,14 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
             : prev.max_accuracy_meters,
       }));
     } catch (err) {
+      if (!mountedRef.current) return;
       setGeofenceError(
         err && typeof err.code === "number"
           ? formatGeolocationError(err)
           : err.message || "Could not read GPS location."
       );
     } finally {
-      setLocatingGps(false);
+      if (mountedRef.current) setLocatingGps(false);
     }
   }
 
@@ -960,15 +1015,17 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
               : Number(geofenceForm.max_accuracy_meters),
         },
       });
+      if (!mountedRef.current) return;
       setGeofence(res.geofence || null);
       setNotice(
         `Saved active school geofence "${res.geofence?.name || geofenceForm.name}".`
       );
       setGeofenceOpen(false);
     } catch (err) {
+      if (!mountedRef.current) return;
       setGeofenceError(err.message || "Failed to save school geofence.");
     } finally {
-      setSavingGeofence(false);
+      if (mountedRef.current) setSavingGeofence(false);
     }
   }
 
@@ -1003,6 +1060,7 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
           token,
           body: payload,
         });
+        if (!mountedRef.current) return;
         const record = updated.worker || updated;
         setWorkers((prev) =>
           prev.map((item) =>
@@ -1016,6 +1074,7 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
           token,
           body: payload,
         });
+        if (!mountedRef.current) return;
         const record = created.worker || created;
         setWorkers((prev) => [
           { ...payload, ...record, id: record.id ?? Date.now() },
@@ -1029,9 +1088,10 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
       }
       setModalOpen(false);
     } catch (err) {
+      if (!mountedRef.current) return;
       setFormError(err.message || "Failed to save worker details.");
     } finally {
-      setSaving(false);
+      if (mountedRef.current) setSaving(false);
     }
   }
 
@@ -1065,6 +1125,7 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
           notes: payForm.notes.trim(),
         },
       });
+      if (!mountedRef.current) return;
       if (res.payment) {
         setPayments((prev) => [res.payment, ...prev]);
       }
@@ -1083,9 +1144,10 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
       );
       setPayModalOpen(false);
     } catch (err) {
+      if (!mountedRef.current) return;
       setPayError(err.message || "Failed to process worker payment.");
     } finally {
-      setPaying(false);
+      if (mountedRef.current) setPaying(false);
     }
   }
 
@@ -1098,6 +1160,7 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
         method: "POST",
         token,
       });
+      if (!mountedRef.current) return;
       if (res.payment) {
         setPayments((prev) =>
           prev.map((item) => (item.id === res.payment.id ? res.payment : item))
@@ -1108,9 +1171,10 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
           `Checked M-Pesa status for ${pmt.worker_name}: ${res.payment?.status || "Updated"}.`
       );
     } catch (err) {
+      if (!mountedRef.current) return;
       setError(err.message || "Failed to query M-Pesa payment status.");
     } finally {
-      setQueryingPaymentId(null);
+      if (mountedRef.current) setQueryingPaymentId(null);
     }
   }
 
@@ -1120,12 +1184,14 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
     setDeletingId(worker.id);
     try {
       await apiRequest(`${apiBase}${worker.id}/`, { method: "DELETE", token });
+      if (!mountedRef.current) return;
       setWorkers((prev) => prev.filter((w) => w.id !== worker.id));
       setNotice(`Removed ${worker.full_name} from workers directory.`);
     } catch (err) {
+      if (!mountedRef.current) return;
       setError(err.message || "Could not delete worker.");
     } finally {
-      setDeletingId(null);
+      if (mountedRef.current) setDeletingId(null);
     }
   }
 
@@ -1139,11 +1205,13 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
         token,
         body: { status: nextStatus },
       });
+      if (!mountedRef.current) return;
       setWorkers((prev) =>
         prev.map((w) => (w.id === worker.id ? { ...w, status: nextStatus } : w))
       );
       setNotice(`${worker.full_name} marked as ${nextStatus}.`);
     } catch (err) {
+      if (!mountedRef.current) return;
       setError(err.message || "Could not update worker status.");
     }
   }
@@ -2055,32 +2123,59 @@ function WorkerPortalView({
   const [notes, setNotes] = useState("");
   const [statusBanner, setStatusBanner] = useState(null);
 
-  useEffect(() => {
-    if (propToken) setToken(propToken);
-  }, [propToken]);
+  const mountedRef = useRef(true);
+  const attendanceAbortRef = useRef(null);
 
-  async function loadAttendance(activeToken = token) {
-    if (!activeToken) return;
-    setLoadingLogs(true);
-    try {
-      const data = await apiRequest(attendanceUrl, { token: activeToken });
-      setLogs(Array.isArray(data.logs) ? data.logs : []);
-    } catch (err) {
-      setStatusBanner({
-        type: "err",
-        text: err.message || "Could not load attendance history.",
-      });
-    } finally {
-      setLoadingLogs(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (attendanceAbortRef.current) attendanceAbortRef.current.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (propToken && propToken !== token) {
+      setToken(propToken);
     }
-  }
+  }, [propToken, token]);
+
+  const loadAttendance = useCallback(
+    async (activeToken = token) => {
+      if (!activeToken) return;
+
+      if (attendanceAbortRef.current) attendanceAbortRef.current.abort();
+      const controller = new AbortController();
+      attendanceAbortRef.current = controller;
+
+      if (mountedRef.current) setLoadingLogs(true);
+      try {
+        const data = await apiRequest(attendanceUrl, {
+          token: activeToken,
+          signal: controller.signal,
+        });
+        if (!mountedRef.current || controller.signal.aborted) return;
+        setLogs(Array.isArray(data.logs) ? data.logs : []);
+      } catch (err) {
+        if (err?.name === "AbortError" || !mountedRef.current) return;
+        setStatusBanner({
+          type: "err",
+          text: err.message || "Could not load attendance history.",
+        });
+      } finally {
+        if (mountedRef.current && !controller.signal.aborted) {
+          setLoadingLogs(false);
+        }
+      }
+    },
+    [attendanceUrl, token]
+  );
 
   useEffect(() => {
     if (token) {
       loadAttendance(token);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
+  }, [token, loadAttendance]);
 
   const todayIso = new Date().toISOString().slice(0, 10);
   const todayLog = useMemo(
@@ -2100,6 +2195,7 @@ function WorkerPortalView({
         method: "POST",
         body: { username: username.trim(), password },
       });
+      if (!mountedRef.current) return;
       const accessToken = data.access || data.access_token || data.token || "";
       const refreshToken = data.refresh || data.refresh_token || "";
       if (!accessToken) {
@@ -2112,9 +2208,10 @@ function WorkerPortalView({
       setToken(accessToken);
       setPassword("");
     } catch (err) {
+      if (!mountedRef.current) return;
       setAuthError(err.message || "Sign-in failed.");
     } finally {
-      setAuthLoading(false);
+      if (mountedRef.current) setAuthLoading(false);
     }
   }
 
@@ -2142,6 +2239,7 @@ function WorkerPortalView({
           password: newPassword,
         },
       });
+      if (!mountedRef.current) return;
       setAuthMode("login");
       setUsername(res.username || staffNo.trim().toLowerCase());
       setPassword("");
@@ -2151,9 +2249,10 @@ function WorkerPortalView({
         res.detail || "Account activated. Enter your password below to sign in."
       );
     } catch (err) {
+      if (!mountedRef.current) return;
       setAuthError(err.message || "Account activation failed.");
     } finally {
-      setAuthLoading(false);
+      if (mountedRef.current) setAuthLoading(false);
     }
   }
 
@@ -2172,6 +2271,7 @@ function WorkerPortalView({
 
     try {
       const pos = await getCurrentPositionAsync();
+      if (!mountedRef.current) return;
       const coords = {
         latitude: Number(pos.coords.latitude.toFixed(6)),
         longitude: Number(pos.coords.longitude.toFixed(6)),
@@ -2191,6 +2291,7 @@ function WorkerPortalView({
           notes: notes.trim(),
         },
       });
+      if (!mountedRef.current) return;
 
       const att = result.attendance;
       setNotes("");
@@ -2203,13 +2304,14 @@ function WorkerPortalView({
       });
       await loadAttendance(token);
     } catch (err) {
+      if (!mountedRef.current) return;
       const message =
         err && typeof err.code === "number"
           ? formatGeolocationError(err)
           : err.message || "Attendance action failed.";
       setStatusBanner({ type: "err", text: message });
     } finally {
-      setClocking(false);
+      if (mountedRef.current) setClocking(false);
     }
   }
 
@@ -2562,8 +2664,11 @@ export default function WorkersSection({
   checkOutUrl = `${API_ORIGIN}/api/workers/check-out/`,
   attendanceUrl = `${API_ORIGIN}/api/workers/attendance/`,
 }) {
-  const token = getStoredToken(propToken);
-  const effectiveRole = resolveRole(role || userRole, currentUser);
+  const token = useMemo(() => getStoredToken(propToken), [propToken]);
+  const effectiveRole = useMemo(
+    () => resolveRole(role || userRole, currentUser),
+    [role, userRole, currentUser]
+  );
   const isAdmin = ADMIN_ROLES.has(effectiveRole);
 
   if (isAdmin) {
