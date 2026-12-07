@@ -62,8 +62,17 @@ const EMPTY_GEOFENCE_FORM = {
   name: "Main School Campus",
   latitude: "",
   longitude: "",
-  radius_meters: "150",
-  max_accuracy_meters: "100",
+  radius_meters: "200",
+  max_accuracy_meters: "200",
+};
+
+const EMPTY_OVERRIDE_FORM = {
+  worker_id: "",
+  work_date: new Date().toISOString().slice(0, 10),
+  check_in_time: "08:00",
+  check_out_time: "17:00",
+  verification_status: "MANUAL_OVERRIDE",
+  notes: "",
 };
 
 const CONTROL_CLASS =
@@ -181,6 +190,15 @@ function formatTime(isoStr) {
   return dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+function isoToLocalTimeInput(isoStr) {
+  if (!isoStr) return "";
+  const dt = new Date(isoStr);
+  if (Number.isNaN(dt.getTime())) return "";
+  const hh = String(dt.getHours()).padStart(2, "0");
+  const mm = String(dt.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
 function getCurrentPositionAsync(options = {}) {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
@@ -283,6 +301,7 @@ function AdminAttendancePanel({
   token,
   workers = [],
   attendanceUrl = `${API_ORIGIN}/api/workers/attendance/`,
+  overrideUrl = `${API_ORIGIN}/api/admin/workers/attendance/override/`,
 }) {
   const todayIso = new Date().toISOString().slice(0, 10);
   const [dateFilter, setDateFilter] = useState(todayIso);
@@ -291,6 +310,12 @@ function AdminAttendancePanel({
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const [overrideOpen, setOverrideOpen] = useState(false);
+  const [overrideForm, setOverrideForm] = useState(EMPTY_OVERRIDE_FORM);
+  const [savingOverride, setSavingOverride] = useState(false);
+  const [overrideError, setOverrideError] = useState("");
 
   async function fetchAdminAttendance() {
     setLoading(true);
@@ -342,6 +367,66 @@ function AdminAttendancePanel({
   }, [dateFilter, workerFilter, attendanceUrl, token]);
 
   const pager = usePagination(logs, 8);
+
+  function openOverrideModal(existingRow = null) {
+    const defaultWorkerId =
+      existingRow?.worker != null
+        ? String(existingRow.worker)
+        : workerFilter !== "ALL"
+        ? workerFilter
+        : workers[0]?.id != null
+        ? String(workers[0].id)
+        : "";
+
+    setOverrideForm({
+      worker_id: defaultWorkerId,
+      work_date: existingRow?.work_date || dateFilter || todayIso,
+      check_in_time: existingRow?.check_in_at
+        ? isoToLocalTimeInput(existingRow.check_in_at)
+        : "08:00",
+      check_out_time: existingRow?.check_out_at
+        ? isoToLocalTimeInput(existingRow.check_out_at)
+        : "",
+      verification_status:
+        existingRow?.verification_status || "MANUAL_OVERRIDE",
+      notes: existingRow?.notes || "",
+    });
+    setOverrideError("");
+    setOverrideOpen(true);
+  }
+
+  async function handleSaveOverride(e) {
+    e.preventDefault();
+    setOverrideError("");
+    setNotice("");
+    if (!overrideForm.worker_id) {
+      setOverrideError("Select a worker.");
+      return;
+    }
+
+    setSavingOverride(true);
+    try {
+      await apiRequest(overrideUrl, {
+        method: "POST",
+        token,
+        body: {
+          worker_id: Number(overrideForm.worker_id),
+          work_date: overrideForm.work_date,
+          check_in_time: overrideForm.check_in_time || null,
+          check_out_time: overrideForm.check_out_time || null,
+          verification_status: overrideForm.verification_status,
+          notes: overrideForm.notes.trim(),
+        },
+      });
+      setOverrideOpen(false);
+      setNotice("Saved worker attendance record.");
+      await fetchAdminAttendance();
+    } catch (err) {
+      setOverrideError(err.message || "Failed to save attendance override.");
+    } finally {
+      setSavingOverride(false);
+    }
+  }
 
   return (
     <section className="p-4 rounded-2xl border border-[#c77dff]/60 bg-white space-y-4">
@@ -401,6 +486,13 @@ function AdminAttendancePanel({
           >
             Refresh
           </button>
+          <button
+            type="button"
+            onClick={() => openOverrideModal(null)}
+            className="px-3.5 py-2 rounded-xl bg-[#7b2cbf] text-white text-xs font-bold hover:bg-[#5a189a] cursor-pointer"
+          >
+            + Record / Override
+          </button>
         </div>
       </div>
 
@@ -412,11 +504,15 @@ function AdminAttendancePanel({
           </div>
           <div className="p-3 rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]">
             <p className="text-[11px] font-bold uppercase text-[#5a189a]">Checked In</p>
-            <p className="text-lg font-bold text-emerald-700 mt-0.5">{summary.checked_in}</p>
+            <p className="text-lg font-bold text-emerald-700 mt-0.5">
+              {summary.checked_in}
+            </p>
           </div>
           <div className="p-3 rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]">
             <p className="text-[11px] font-bold uppercase text-[#5a189a]">On Duty</p>
-            <p className="text-lg font-bold text-amber-700 mt-0.5">{summary.still_on_duty}</p>
+            <p className="text-lg font-bold text-amber-700 mt-0.5">
+              {summary.still_on_duty}
+            </p>
           </div>
           <div className="p-3 rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]">
             <p className="text-[11px] font-bold uppercase text-[#5a189a]">Verified</p>
@@ -432,6 +528,11 @@ function AdminAttendancePanel({
       {error && (
         <div className="p-3 rounded-xl border border-red-300 bg-red-50 text-xs font-semibold text-red-700">
           {error}
+        </div>
+      )}
+      {notice && !error && (
+        <div className="p-3 rounded-xl border border-emerald-300 bg-emerald-50 text-xs font-semibold text-emerald-800">
+          {notice}
         </div>
       )}
 
@@ -454,11 +555,13 @@ function AdminAttendancePanel({
                   <th className="p-3">Hours</th>
                   <th className="p-3">Status</th>
                   <th className="p-3">Note</th>
+                  <th className="p-3">Action</th>
                 </tr>
               </thead>
               <tbody>
                 {pager.pageItems.map((row) => {
                   const isFlagged = row.verification_status === "OUT_OF_BOUNDS";
+                  const isOverride = row.verification_status === "MANUAL_OVERRIDE";
                   return (
                     <tr
                       key={row.id}
@@ -485,6 +588,8 @@ function AdminAttendancePanel({
                           className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
                             isFlagged
                               ? "bg-red-100 text-red-800 border border-red-300"
+                              : isOverride
+                              ? "bg-amber-100 text-amber-800 border border-amber-300"
                               : "bg-emerald-100 text-emerald-800 border border-emerald-300"
                           }`}
                         >
@@ -492,6 +597,15 @@ function AdminAttendancePanel({
                         </span>
                       </td>
                       <td className="p-3 text-xs">{row.notes || "-"}</td>
+                      <td className="p-3 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => openOverrideModal(row)}
+                          className="px-2.5 py-1 rounded-lg border border-[#c77dff] bg-[#faf5ff] text-[#5a189a] text-xs font-bold hover:bg-[#f3e8ff] cursor-pointer"
+                        >
+                          Override
+                        </button>
+                      </td>
                     </tr>
                   );
                 })}
@@ -499,6 +613,157 @@ function AdminAttendancePanel({
             </table>
           </div>
           <Pagination pager={pager} unit="Logs" />
+        </div>
+      )}
+
+      {overrideOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#10002b]/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Record or override worker attendance"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[#c77dff] bg-white p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#c77dff]/30 pb-3">
+              <div>
+                <h4 className="text-base font-bold text-[#10002b]">
+                  Record / Override Attendance
+                </h4>
+                <p className="text-xs text-[#10002b]/75">
+                  Set or correct a worker&apos;s daily check-in and check-out times
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOverrideOpen(false)}
+                className="text-xs font-bold text-[#5a189a] hover:underline cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveOverride} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold mb-1">Worker *</label>
+                <select
+                  value={overrideForm.worker_id}
+                  onChange={(e) =>
+                    setOverrideForm((p) => ({ ...p, worker_id: e.target.value }))
+                  }
+                  className={`${CONTROL_CLASS} w-full`}
+                  required
+                >
+                  <option value="">Select worker</option>
+                  {workers.map((w) => (
+                    <option key={w.id} value={String(w.id)}>
+                      {w.full_name} ({w.staff_no})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold mb-1">Work Date *</label>
+                  <input
+                    type="date"
+                    value={overrideForm.work_date}
+                    onChange={(e) =>
+                      setOverrideForm((p) => ({ ...p, work_date: e.target.value }))
+                    }
+                    className={`${CONTROL_CLASS} w-full`}
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">
+                    Verification Status
+                  </label>
+                  <select
+                    value={overrideForm.verification_status}
+                    onChange={(e) =>
+                      setOverrideForm((p) => ({
+                        ...p,
+                        verification_status: e.target.value,
+                      }))
+                    }
+                    className={`${CONTROL_CLASS} w-full`}
+                  >
+                    <option value="MANUAL_OVERRIDE">Admin Override</option>
+                    <option value="VERIFIED">Verified (Inside Geofence)</option>
+                    <option value="OUT_OF_BOUNDS">Flagged (Outside Geofence)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold mb-1">Check-In Time</label>
+                  <input
+                    type="time"
+                    value={overrideForm.check_in_time}
+                    onChange={(e) =>
+                      setOverrideForm((p) => ({
+                        ...p,
+                        check_in_time: e.target.value,
+                      }))
+                    }
+                    className={`${CONTROL_CLASS} w-full`}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">Check-Out Time</label>
+                  <input
+                    type="time"
+                    value={overrideForm.check_out_time}
+                    onChange={(e) =>
+                      setOverrideForm((p) => ({
+                        ...p,
+                        check_out_time: e.target.value,
+                      }))
+                    }
+                    className={`${CONTROL_CLASS} w-full`}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold mb-1">Admin Reason / Notes</label>
+                <input
+                  type="text"
+                  value={overrideForm.notes}
+                  onChange={(e) =>
+                    setOverrideForm((p) => ({ ...p, notes: e.target.value }))
+                  }
+                  placeholder="e.g. Verified on duty by principal"
+                  className={`${CONTROL_CLASS} w-full`}
+                />
+              </div>
+
+              {overrideError && (
+                <p className="text-xs font-semibold text-red-700">{overrideError}</p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setOverrideOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff] text-xs font-bold text-[#10002b] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOverride}
+                  className="px-4 py-2 rounded-xl bg-[#7b2cbf] text-white text-xs font-bold hover:bg-[#5a189a] disabled:opacity-60 cursor-pointer"
+                >
+                  {savingOverride ? "Saving..." : "Save Attendance"}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </section>
@@ -640,11 +905,11 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
       latitude: geofence?.latitude != null ? String(geofence.latitude) : "",
       longitude: geofence?.longitude != null ? String(geofence.longitude) : "",
       radius_meters:
-        geofence?.radius_meters != null ? String(geofence.radius_meters) : "150",
+        geofence?.radius_meters != null ? String(geofence.radius_meters) : "200",
       max_accuracy_meters:
         geofence?.max_accuracy_meters != null
           ? String(geofence.max_accuracy_meters)
-          : "100",
+          : "200",
     });
     setGeofenceError("");
     setGeofenceOpen(true);
@@ -661,7 +926,7 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
         longitude: String(Number(pos.coords.longitude.toFixed(6))),
         max_accuracy_meters:
           typeof pos.coords.accuracy === "number"
-            ? String(Math.max(50, Math.round(pos.coords.accuracy)))
+            ? String(Math.max(100, Math.round(pos.coords.accuracy)))
             : prev.max_accuracy_meters,
       }));
     } catch (err) {
@@ -1300,7 +1565,7 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                     onChange={(e) =>
                       setGeofenceForm((p) => ({ ...p, latitude: e.target.value }))
                     }
-                    placeholder="-1.1748"
+                    placeholder="-1.170139"
                     className={`${CONTROL_CLASS} w-full`}
                     required
                   />
@@ -1314,7 +1579,7 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                     onChange={(e) =>
                       setGeofenceForm((p) => ({ ...p, longitude: e.target.value }))
                     }
-                    placeholder="36.8304"
+                    placeholder="36.827515"
                     className={`${CONTROL_CLASS} w-full`}
                     required
                   />
@@ -1351,7 +1616,7 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                         max_accuracy_meters: e.target.value,
                       }))
                     }
-                    placeholder="100"
+                    placeholder="200"
                     className={`${CONTROL_CLASS} w-full`}
                   />
                 </div>

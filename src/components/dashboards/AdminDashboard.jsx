@@ -57,7 +57,9 @@ async function extractEmailsFromPdf(file) {
   for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
     const page = await pdfDoc.getPage(pageNum);
     const textContent = await page.getTextContent();
-    const pageText = textContent.items.map((item) => ('str' in item ? item.str : '')).join(' ');
+    const pageText = textContent.items
+      .map((item) => ('str' in item ? item.str : ''))
+      .join(' ');
     fullText += `${pageText}\n`;
   }
 
@@ -65,7 +67,7 @@ async function extractEmailsFromPdf(file) {
   return Array.from(new Set(matches.map((addr) => addr.trim().toLowerCase())));
 }
 
-export default function AdminDashboard() {
+export default function AdminDashboard({ currentUser = null }) {
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -125,7 +127,8 @@ export default function AdminDashboard() {
   }, [accountUsers]);
 
   const getLinkedAccount = (record) => {
-    const uid = typeof record.user === 'object' ? record.user?.id : record.user || record.user_id;
+    const uid =
+      typeof record.user === 'object' ? record.user?.id : record.user || record.user_id;
     if (uid && accountLookup.byId[uid]) return accountLookup.byId[uid];
     const email = (record.email || record.user?.email || '').trim().toLowerCase();
     if (email && accountLookup.byEmail[email]) return accountLookup.byEmail[email];
@@ -397,7 +400,9 @@ export default function AdminDashboard() {
   };
 
   const copyAllLinks = async () => {
-    const text = (bulkResult?.invites || []).map((i) => `${i.email}\t${i.invite_link}`).join('\n');
+    const text = (bulkResult?.invites || [])
+      .map((i) => `${i.email}\t${i.invite_link}`)
+      .join('\n');
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
@@ -446,7 +451,8 @@ export default function AdminDashboard() {
     setModalMode('edit');
     setSelectedUserId(obj.id);
 
-    const linkedAcc = role === 'teacher' || role === 'student' ? getLinkedAccount(obj) : null;
+    const linkedAcc =
+      role === 'teacher' || role === 'student' ? getLinkedAccount(obj) : null;
     setSelectedAccountUserId(linkedAcc?.id || null);
 
     let currentTeacherId = '';
@@ -458,7 +464,8 @@ export default function AdminDashboard() {
 
     let currentClassroomId = '';
     if (obj.classroom) {
-      currentClassroomId = typeof obj.classroom === 'object' ? obj.classroom.id : obj.classroom;
+      currentClassroomId =
+        typeof obj.classroom === 'object' ? obj.classroom.id : obj.classroom;
     }
 
     setFormData({
@@ -582,7 +589,9 @@ export default function AdminDashboard() {
           getAuthConfig()
         );
 
-        setInviteMessage(response.data.message || `Invitation successfully sent to ${inviteEmail}`);
+        setInviteMessage(
+          response.data.message || `Invitation successfully sent to ${inviteEmail}`
+        );
         if (response.data.invite_link) {
           setInviteLink(response.data.invite_link);
         }
@@ -617,11 +626,16 @@ export default function AdminDashboard() {
     try {
       if (modalMode === 'create') {
         await axios.post(endpoint, formData, getAuthConfig());
-        alert(`${userRoleType.charAt(0).toUpperCase() + userRoleType.slice(1)} created successfully!`);
+        alert(
+          `${userRoleType.charAt(0).toUpperCase() + userRoleType.slice(1)} created successfully!`
+        );
       } else {
         await axios.patch(`${endpoint}${selectedUserId}/`, formData, getAuthConfig());
 
-        if ((userRoleType === 'teacher' || userRoleType === 'student') && selectedAccountUserId) {
+        if (
+          (userRoleType === 'teacher' || userRoleType === 'student') &&
+          selectedAccountUserId
+        ) {
           await axios
             .patch(
               `${API_ORIGIN}/api/accounts/admin/users/${selectedAccountUserId}/`,
@@ -658,56 +672,57 @@ export default function AdminDashboard() {
       alert(`${role} deleted successfully.`);
       fetchAdminData();
     } catch (err) {
-      console.error(`Delete failed:`, err.response?.data || err);
+      console.error('Delete failed:', err.response?.data || err);
       alert(`Failed to delete ${role}.`);
     }
   };
-  useEffect(() => {
-      const refreshUrl =
-        import.meta.env.VITE_TOKEN_REFRESH_URL ||
-        `${API_ORIGIN}/api/accounts/token/refresh/`;
 
-      const interceptorId = axios.interceptors.response.use(
-        (response) => response,
-        async (error) => {
-          const originalRequest = error.config;
-          if (
-            error.response?.status === 401 &&
-            originalRequest &&
-            !originalRequest._retry
-          ) {
-            originalRequest._retry = true;
-            const refresh =
-              localStorage.getItem("refresh_token") ||
-              localStorage.getItem("refresh") ||
-              "";
-            if (refresh) {
-              try {
-                const refreshRes = await axios.post(refreshUrl, { refresh });
-                const nextAccess =
-                  refreshRes.data?.access || refreshRes.data?.access_token;
-                if (nextAccess) {
-                  localStorage.setItem("access_token", nextAccess);
-                  localStorage.setItem("access", nextAccess);
-                  originalRequest.headers = {
-                    ...(originalRequest.headers || {}),
-                    Authorization: `Bearer ${nextAccess}`,
-                  };
-                  return axios(originalRequest);
-                }
-              } catch {
-                // Fall through to standard error handling
+  useEffect(() => {
+    const refreshUrl =
+      import.meta.env.VITE_TOKEN_REFRESH_URL ||
+      `${API_ORIGIN}/api/accounts/token/refresh/`;
+
+    const interceptorId = axios.interceptors.response.use(
+      (response) => response,
+      async (error) => {
+        const originalRequest = error.config;
+        if (
+          error.response?.status === 401 &&
+          originalRequest &&
+          !originalRequest._retry
+        ) {
+          originalRequest._retry = true;
+          const refresh =
+            localStorage.getItem('refresh_token') ||
+            localStorage.getItem('refresh') ||
+            '';
+          if (refresh) {
+            try {
+              const refreshRes = await axios.post(refreshUrl, { refresh });
+              const nextAccess =
+                refreshRes.data?.access || refreshRes.data?.access_token;
+              if (nextAccess) {
+                localStorage.setItem('access_token', nextAccess);
+                localStorage.setItem('access', nextAccess);
+                originalRequest.headers = {
+                  ...(originalRequest.headers || {}),
+                  Authorization: `Bearer ${nextAccess}`,
+                };
+                return axios(originalRequest);
               }
+            } catch {
+              // Fall through to standard error handling
             }
           }
-          return Promise.reject(error);
         }
-      );
+        return Promise.reject(error);
+      }
+    );
 
-      return () => {
-        axios.interceptors.response.eject(interceptorId);
-      };
-    }, []);
+    return () => {
+      axios.interceptors.response.eject(interceptorId);
+    };
+  }, []);
 
   const renderApprovalBadge = (record) => {
     const acc = getLinkedAccount(record);
@@ -883,6 +898,7 @@ export default function AdminDashboard() {
         <div className="w-full">
           <WorkersSection
             role="admin"
+            currentUser={currentUser || { role: 'admin', is_staff: true }}
             token={getAccessToken()}
             apiBase={`${API_ORIGIN}/api/admin/workers/`}
           />
@@ -933,17 +949,22 @@ export default function AdminDashboard() {
                           </td>
                           <td className="p-4 font-bold text-[#10002b]">
                             {t.first_name || t.user?.first_name || ''}{' '}
-                            {t.surname ? `, ${t.surname}` : ''} {t.last_name || t.user?.last_name || ''}
+                            {t.surname ? `, ${t.surname}` : ''}{' '}
+                            {t.last_name || t.user?.last_name || ''}
                           </td>
                           <td className="p-4 text-[#10002b]/80 break-all">
                             {t.email || t.user?.email || 'N/A'}
                           </td>
                           <td className="p-4">
-                            {renderApprovalBadge(t) || <span className="text-[#10002b]/60">Active</span>}
+                            {renderApprovalBadge(t) || (
+                              <span className="text-[#10002b]/60">Active</span>
+                            )}
                           </td>
                           <td className="p-4 text-[#10002b]">{t.gender || 'N/A'}</td>
                           <td className="p-4 text-[#10002b]/80 font-mono whitespace-nowrap">
-                            {t.date_joined ? new Date(t.date_joined).toLocaleDateString() : 'N/A'}
+                            {t.date_joined
+                              ? new Date(t.date_joined).toLocaleDateString()
+                              : 'N/A'}
                           </td>
                           <td className="p-4 text-right whitespace-nowrap space-x-2">
                             {needsApproval && (
@@ -1038,20 +1059,25 @@ export default function AdminDashboard() {
                         </td>
                         <td className="p-4 font-bold text-[#10002b]">
                           {s.first_name || s.user?.first_name || ''}{' '}
-                          {s.surname ? `, ${s.surname}` : ''} {s.last_name || s.user?.last_name || ''}
+                          {s.surname ? `, ${s.surname}` : ''}{' '}
+                          {s.last_name || s.user?.last_name || ''}
                         </td>
                         <td className="p-4 font-mono text-[#10002b]">
                           {s.username || s.user?.username || 'N/A'}
                         </td>
                         <td className="p-4">
-                          {renderApprovalBadge(s) || <span className="text-[#10002b]/60">Active</span>}
+                          {renderApprovalBadge(s) || (
+                            <span className="text-[#10002b]/60">Active</span>
+                          )}
                         </td>
                         <td className="p-4 text-[#10002b]">{s.gender || 'N/A'}</td>
                         <td className="p-4 text-[#10002b] font-semibold whitespace-nowrap">
                           {assignedClass}
                         </td>
                         <td className="p-4 text-[#10002b]/80 font-mono whitespace-nowrap">
-                          {s.date_admitted ? new Date(s.date_admitted).toLocaleDateString() : 'N/A'}
+                          {s.date_admitted
+                            ? new Date(s.date_admitted).toLocaleDateString()
+                            : 'N/A'}
                         </td>
                         <td className="p-4 text-right whitespace-nowrap space-x-2">
                           {needsApproval && (
@@ -1118,7 +1144,11 @@ export default function AdminDashboard() {
         <div className="w-full space-y-6">
           <div className="flex flex-wrap justify-between items-center gap-3 w-full">
             <h2 className="text-base sm:text-lg font-extrabold text-[#10002b]">Manage Classrooms</h2>
-            <button type="button" onClick={() => openCreateModal('classroom')} className={addBtnClass}>
+            <button
+              type="button"
+              onClick={() => openCreateModal('classroom')}
+              className={addBtnClass}
+            >
               Add New Classroom
             </button>
           </div>
@@ -1302,8 +1332,8 @@ export default function AdminDashboard() {
               >
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-[#c77dff]/40 pb-3 gap-3">
                   <h3 className="text-sm sm:text-base font-extrabold text-[#10002b] uppercase tracking-wide">
-                    {week.monthYear} — Week {weeks.length - (weeksPager.startIndex + weekIndex)}{' '}
-                    (Mon to Fri)
+                    {week.monthYear} — Week{' '}
+                    {weeks.length - (weeksPager.startIndex + weekIndex)} (Mon to Fri)
                   </h3>
                   <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
                     <span className="px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700">
@@ -1394,8 +1424,11 @@ export default function AdminDashboard() {
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
           <div className="bg-white rounded-2xl p-4 sm:p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto border border-[#c77dff] shadow-2xl space-y-4">
             <div className="flex justify-between items-center border-b pb-3">
-              <h3 className="text-base font-extrabold text-[#10002b]">Invite Users to SmartAcademic</h3>
+              <h3 className="text-base font-extrabold text-[#10002b]">
+                Invite Users to SmartAcademic
+              </h3>
               <button
+                type="button"
                 onClick={() => setShowInviteModal(false)}
                 aria-label="Close"
                 className="text-gray-400 hover:text-black font-bold text-2xl leading-none px-2 cursor-pointer"
@@ -1523,7 +1556,9 @@ export default function AdminDashboard() {
             <form onSubmit={handleSendInvite} className="space-y-4">
               {inviteMode === 'single' ? (
                 <div>
-                  <label className="block text-xs font-bold text-[#10002b] mb-1">Email Address</label>
+                  <label className="block text-xs font-bold text-[#10002b] mb-1">
+                    Email Address
+                  </label>
                   <input
                     type="email"
                     required
@@ -1615,7 +1650,9 @@ export default function AdminDashboard() {
             style={{ backgroundColor: 'var(--sa-surface)' }}
           >
             <h3 className="font-extrabold text-base text-[#10002b] capitalize">
-              {modalMode === 'create' ? `Add New ${userRoleType}` : `Edit & Approve ${userRoleType}`}
+              {modalMode === 'create'
+                ? `Add New ${userRoleType}`
+                : `Edit & Approve ${userRoleType}`}
             </h3>
             <form onSubmit={handleSaveUser} className="space-y-3.5 text-xs">
               {userRoleType === 'classroom' ? (
@@ -1774,7 +1811,8 @@ export default function AdminDashboard() {
                   type="submit"
                   className="sa-btn-primary py-2.5 px-5 rounded-xl text-xs font-bold bg-[#10002b] text-white hover:bg-[#c77dff] hover:text-[#10002b] transition-all cursor-pointer shadow-xs"
                 >
-                  {modalMode === 'edit' && (userRoleType === 'teacher' || userRoleType === 'student')
+                  {modalMode === 'edit' &&
+                  (userRoleType === 'teacher' || userRoleType === 'student')
                     ? 'Save & Approve'
                     : 'Save'}
                 </button>
