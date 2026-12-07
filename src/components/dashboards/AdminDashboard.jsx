@@ -792,12 +792,16 @@ export default function AdminDashboard() {
       {/* OVERVIEW TAB */}
       {activeTab === 'overview' && (
         <div className="space-y-6 w-full">
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-7 gap-4 w-full">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 w-full">
             {[
               { label: 'Teachers', value: teachers.length, to: '/dashboard/admin/teachers' },
               { label: 'Students', value: students.length, to: '/dashboard/admin/students' },
               { label: 'Classrooms', value: classrooms.length, to: '/dashboard/admin/classrooms' },
-              { label: 'Workers', value: workers.length, to: '/dashboard/admin/workers' },
+              {
+                label: 'Workers',
+                value: Array.isArray(workers) ? workers.length : 0,
+                to: '/dashboard/admin/workers',
+              },
               {
                 label: 'Attendance Logs',
                 value: attendanceLogs.length,
