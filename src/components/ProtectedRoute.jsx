@@ -32,6 +32,24 @@ function resolveUserRole(decoded) {
   return '';
 }
 
+function isTokenExpired(decoded) {
+  if (!decoded || typeof decoded.exp !== 'number') {
+    return false;
+  }
+  const nowInSeconds = Math.floor(Date.now() / 1000);
+  return decoded.exp <= nowInSeconds;
+}
+
+function clearAuthStorage() {
+  localStorage.removeItem('access_token');
+  localStorage.removeItem('access');
+  localStorage.removeItem('refresh_token');
+  localStorage.removeItem('refresh');
+  localStorage.removeItem('worker_access_token');
+  localStorage.removeItem('user_role');
+  localStorage.removeItem('current_user');
+}
+
 export default function ProtectedRoute({ children, allowedRoles }) {
   const token =
     localStorage.getItem('access_token') ||
@@ -44,6 +62,11 @@ export default function ProtectedRoute({ children, allowedRoles }) {
 
   try {
     const decoded = jwtDecode(token);
+    if (isTokenExpired(decoded)) {
+      clearAuthStorage();
+      return <Navigate to="/signin" replace />;
+    }
+
     const userRole = resolveUserRole(decoded);
 
     if (allowedRoles && allowedRoles.length > 0) {
@@ -60,9 +83,8 @@ export default function ProtectedRoute({ children, allowedRoles }) {
     }
 
     return children;
-  } catch (error) {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('user_role');
+  } catch {
+    clearAuthStorage();
     return <Navigate to="/signin" replace />;
   }
 }
