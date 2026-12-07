@@ -10,6 +10,7 @@ import {
   updateParentMe,
 } from "./parentPortal";
 import FeesPanel from "./ParentFeesPanel";
+import Pagination, { usePagination } from "./Pagination";
 
 const FEE_POLL_MS = 20000;
 
@@ -464,15 +465,9 @@ export default function ParentDashboard({
           Loading records...
         </div>
       ) : activeTab === "overview" || activeTab === "report-card" ? (
-        <ReportCardPanel
-          key={filterResetKey}
-          reportCard={reportCard}
-        />
+        <ReportCardPanel key={filterResetKey} reportCard={reportCard} />
       ) : activeTab === "marks" ? (
-        <MarksPanel
-          key={filterResetKey}
-          marks={marks}
-        />
+        <MarksPanel key={filterResetKey} marks={marks} />
       ) : activeTab === "fees" ? (
         <FeesPanel
           token={token}
@@ -483,70 +478,23 @@ export default function ParentDashboard({
           onPaymentInitiated={() => refreshFees(selectedChildId, term)}
         />
       ) : (
-        <SubmissionsPanel
-          key={filterResetKey}
-          submissions={submissions}
-        />
+        <SubmissionsPanel key={filterResetKey} submissions={submissions} />
       )}
     </div>
   );
 }
 
-function PaginationBar({ page, totalPages, totalItems, pageSize, onPageChange }) {
-  if (totalItems <= pageSize) return null;
+function ReportCardPanel({ reportCard }) {
+  const subjects = reportCard?.subjects || [];
+  const pager = usePagination(subjects, 5);
 
-  const start = (page - 1) * pageSize + 1;
-  const end = Math.min(page * pageSize, totalItems);
-
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-[#faf5ff] border-t border-[#c77dff]/40 text-xs font-medium text-[#10002b]">
-      <span>
-        Showing <strong>{start}</strong>–<strong>{end}</strong> of{" "}
-        <strong>{totalItems}</strong>
-      </span>
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => onPageChange(Math.max(1, page - 1))}
-          disabled={page <= 1}
-          className="px-3 py-1 rounded-lg border border-[#c77dff]/60 bg-white font-bold text-[#5a189a] hover:bg-[#f3e8ff] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-        >
-          Previous
-        </button>
-        <span className="px-2 font-bold text-[#10002b]">
-          Page {page} of {totalPages}
-        </span>
-        <button
-          type="button"
-          onClick={() => onPageChange(Math.min(totalPages, page + 1))}
-          disabled={page >= totalPages}
-          className="px-3 py-1 rounded-lg border border-[#c77dff]/60 bg-white font-bold text-[#5a189a] hover:bg-[#f3e8ff] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
-        >
-          Next
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function ReportCardPanel({ reportCard, pageSize = 8 }) {
-  const [page, setPage] = useState(1);
-
-  if (!reportCard || !reportCard.subjects?.length) {
+  if (!subjects.length) {
     return (
       <div className="p-4 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff] text-sm font-medium text-[#10002b]/75">
         No report card marks recorded for the selected term/year.
       </div>
     );
   }
-
-  const subjects = reportCard.subjects;
-  const totalPages = Math.max(1, Math.ceil(subjects.length / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const paginatedSubjects = subjects.slice(
-    (safePage - 1) * pageSize,
-    safePage * pageSize
-  );
 
   return (
     <div className="space-y-4">
@@ -582,7 +530,7 @@ function ReportCardPanel({ reportCard, pageSize = 8 }) {
             </tr>
           </thead>
           <tbody>
-            {paginatedSubjects.map((row) => (
+            {pager.pageItems.map((row) => (
               <tr
                 key={row.subject_code}
                 className="border-b border-[#c77dff]/30 last:border-b-0 hover:bg-[#faf5ff]/60"
@@ -597,20 +545,15 @@ function ReportCardPanel({ reportCard, pageSize = 8 }) {
             ))}
           </tbody>
         </table>
-        <PaginationBar
-          page={safePage}
-          totalPages={totalPages}
-          totalItems={subjects.length}
-          pageSize={pageSize}
-          onPageChange={setPage}
-        />
       </div>
+
+      <Pagination pager={pager} unit="Subjects" />
     </div>
   );
 }
 
-function MarksPanel({ marks, pageSize = 8 }) {
-  const [page, setPage] = useState(1);
+function MarksPanel({ marks }) {
+  const pager = usePagination(marks, 5);
 
   if (!marks.length) {
     return (
@@ -620,74 +563,47 @@ function MarksPanel({ marks, pageSize = 8 }) {
     );
   }
 
-  const totalPages = Math.max(1, Math.ceil(marks.length / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const paginatedMarks = marks.slice(
-    (safePage - 1) * pageSize,
-    safePage * pageSize
-  );
-
   return (
-    <div className="overflow-x-auto rounded-xl border border-[#c77dff]/60 bg-white">
-      <table className="w-full text-left text-sm text-[#10002b]">
-        <thead className="bg-[#faf5ff] border-b border-[#c77dff]/60 text-xs font-bold text-[#10002b]">
-          <tr>
-            <th className="p-3">Subject</th>
-            <th className="p-3">Exam Type</th>
-            <th className="p-3">Term & Year</th>
-            <th className="p-3">Class</th>
-            <th className="p-3">Marks</th>
-          </tr>
-        </thead>
-        <tbody>
-          {paginatedMarks.map((item) => (
-            <tr
-              key={item.id}
-              className="border-b border-[#c77dff]/30 last:border-b-0 hover:bg-[#faf5ff]/60"
-            >
-              <td className="p-3 font-semibold">{item.subject}</td>
-              <td className="p-3">{item.exam_type}</td>
-              <td className="p-3">
-                {item.term} {item.year}
-              </td>
-              <td className="p-3">{item.class_name}</td>
-              <td className="p-3 font-bold text-[#5a189a]">{item.marks}</td>
+    <div className="space-y-4">
+      <div className="overflow-x-auto rounded-xl border border-[#c77dff]/60 bg-white">
+        <table className="w-full text-left text-sm text-[#10002b]">
+          <thead className="bg-[#faf5ff] border-b border-[#c77dff]/60 text-xs font-bold text-[#10002b]">
+            <tr>
+              <th className="p-3">Subject</th>
+              <th className="p-3">Exam Type</th>
+              <th className="p-3">Term & Year</th>
+              <th className="p-3">Class</th>
+              <th className="p-3">Marks</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-      <PaginationBar
-        page={safePage}
-        totalPages={totalPages}
-        totalItems={marks.length}
-        pageSize={pageSize}
-        onPageChange={setPage}
-      />
+          </thead>
+          <tbody>
+            {pager.pageItems.map((item) => (
+              <tr
+                key={item.id}
+                className="border-b border-[#c77dff]/30 last:border-b-0 hover:bg-[#faf5ff]/60"
+              >
+                <td className="p-3 font-semibold">{item.subject}</td>
+                <td className="p-3">{item.exam_type}</td>
+                <td className="p-3">
+                  {item.term} {item.year}
+                </td>
+                <td className="p-3">{item.class_name}</td>
+                <td className="p-3 font-bold text-[#5a189a]">{item.marks}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <Pagination pager={pager} unit="Marks" />
     </div>
   );
 }
 
-function SubmissionsPanel({ submissions, pageSize = 8 }) {
+function SubmissionsPanel({ submissions }) {
   const { assignments, exams } = submissions;
-  const [assignmentPage, setAssignmentPage] = useState(1);
-  const [examPage, setExamPage] = useState(1);
-
-  const assignmentTotalPages = Math.max(
-    1,
-    Math.ceil(assignments.length / pageSize)
-  );
-  const safeAssignmentPage = Math.min(assignmentPage, assignmentTotalPages);
-  const paginatedAssignments = assignments.slice(
-    (safeAssignmentPage - 1) * pageSize,
-    safeAssignmentPage * pageSize
-  );
-
-  const examTotalPages = Math.max(1, Math.ceil(exams.length / pageSize));
-  const safeExamPage = Math.min(examPage, examTotalPages);
-  const paginatedExams = exams.slice(
-    (safeExamPage - 1) * pageSize,
-    safeExamPage * pageSize
-  );
+  const assignmentsPager = usePagination(assignments, 5);
+  const examsPager = usePagination(exams, 5);
 
   return (
     <div className="space-y-6">
@@ -698,37 +614,33 @@ function SubmissionsPanel({ submissions, pageSize = 8 }) {
             No assignment submissions recorded.
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-[#c77dff]/60 bg-white">
-            <table className="w-full text-left text-sm text-[#10002b]">
-              <thead className="bg-[#faf5ff] border-b border-[#c77dff]/60 text-xs font-bold text-[#10002b]">
-                <tr>
-                  <th className="p-3">Assignment</th>
-                  <th className="p-3">Grade</th>
-                  <th className="p-3">Teacher Feedback</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paginatedAssignments.map((a) => (
-                  <tr
-                    key={a.id}
-                    className="border-b border-[#c77dff]/30 last:border-b-0 hover:bg-[#faf5ff]/60"
-                  >
-                    <td className="p-3 font-semibold">{a.assignment_title}</td>
-                    <td className="p-3 font-bold text-[#5a189a]">
-                      {a.grade ?? "Pending"}
-                    </td>
-                    <td className="p-3">{a.feedback || "-"}</td>
+          <div className="space-y-3">
+            <div className="overflow-x-auto rounded-xl border border-[#c77dff]/60 bg-white">
+              <table className="w-full text-left text-sm text-[#10002b]">
+                <thead className="bg-[#faf5ff] border-b border-[#c77dff]/60 text-xs font-bold text-[#10002b]">
+                  <tr>
+                    <th className="p-3">Assignment</th>
+                    <th className="p-3">Grade</th>
+                    <th className="p-3">Teacher Feedback</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            <PaginationBar
-              page={safeAssignmentPage}
-              totalPages={assignmentTotalPages}
-              totalItems={assignments.length}
-              pageSize={pageSize}
-              onPageChange={setAssignmentPage}
-            />
+                </thead>
+                <tbody>
+                  {assignmentsPager.pageItems.map((a) => (
+                    <tr
+                      key={a.id}
+                      className="border-b border-[#c77dff]/30 last:border-b-0 hover:bg-[#faf5ff]/60"
+                    >
+                      <td className="p-3 font-semibold">{a.assignment_title}</td>
+                      <td className="p-3 font-bold text-[#5a189a]">
+                        {a.grade ?? "Pending"}
+                      </td>
+                      <td className="p-3">{a.feedback || "-"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pagination pager={assignmentsPager} unit="Assignments" />
           </div>
         )}
       </section>
@@ -740,39 +652,35 @@ function SubmissionsPanel({ submissions, pageSize = 8 }) {
             No exam submissions recorded.
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-[#c77dff]/60 bg-white">
-            <table className="w-full text-left text-sm text-[#10002b]">
-              <thead className="bg-[#faf5ff] border-b border-[#c77dff]/60 text-xs font-bold text-[#10002b]">
-                <tr>
-                  <th className="p-3">Exam</th>
-                  <th className="p-3">Score</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3">Teacher Feedback</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paginatedExams.map((ex) => (
-                  <tr
-                    key={ex.id}
-                    className="border-b border-[#c77dff]/30 last:border-b-0 hover:bg-[#faf5ff]/60"
-                  >
-                    <td className="p-3 font-semibold">{ex.exam_title}</td>
-                    <td className="p-3 font-bold text-[#5a189a]">
-                      {ex.score ?? "-"}
-                    </td>
-                    <td className="p-3">{ex.status}</td>
-                    <td className="p-3">{ex.feedback || "-"}</td>
+          <div className="space-y-3">
+            <div className="overflow-x-auto rounded-xl border border-[#c77dff]/60 bg-white">
+              <table className="w-full text-left text-sm text-[#10002b]">
+                <thead className="bg-[#faf5ff] border-b border-[#c77dff]/60 text-xs font-bold text-[#10002b]">
+                  <tr>
+                    <th className="p-3">Exam</th>
+                    <th className="p-3">Score</th>
+                    <th className="p-3">Status</th>
+                    <th className="p-3">Teacher Feedback</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            <PaginationBar
-              page={safeExamPage}
-              totalPages={examTotalPages}
-              totalItems={exams.length}
-              pageSize={pageSize}
-              onPageChange={setExamPage}
-            />
+                </thead>
+                <tbody>
+                  {examsPager.pageItems.map((ex) => (
+                    <tr
+                      key={ex.id}
+                      className="border-b border-[#c77dff]/30 last:border-b-0 hover:bg-[#faf5ff]/60"
+                    >
+                      <td className="p-3 font-semibold">{ex.exam_title}</td>
+                      <td className="p-3 font-bold text-[#5a189a]">
+                        {ex.score ?? "-"}
+                      </td>
+                      <td className="p-3">{ex.status}</td>
+                      <td className="p-3">{ex.feedback || "-"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pagination pager={examsPager} unit="Exams" />
           </div>
         )}
       </section>

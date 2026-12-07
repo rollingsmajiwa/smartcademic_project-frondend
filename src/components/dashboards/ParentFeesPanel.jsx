@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchParentPaymentStatus, payParentFee } from "./parentPortal";
 import { printReceipt } from "./receipt";
+import Pagination, { usePagination } from "./Pagination";
 
 const POLL_EVERY_MS = 4000;
 const POLL_GIVE_UP_MS = 120000;
@@ -82,12 +83,19 @@ export default function FeesPanel({
     accounts[0] ||
     null;
 
+  const payments = useMemo(
+    () => activeAccount?.payments || [],
+    [activeAccount]
+  );
+  const pager = usePagination(payments, 5);
+
   function handleAccountChange(e) {
     const id = e.target.value;
     setSelectedAccountId(id);
     const acc = accounts.find((a) => String(a.id) === String(id));
     amountTouchedRef.current = false;
     setAmount(wholeShillings(acc?.balance));
+    pager.setPage(1);
   }
 
   async function trackPayment(paymentId) {
@@ -459,87 +467,91 @@ export default function FeesPanel({
           Payment History ({activeAccount.term})
         </h2>
 
-        {!activeAccount.payments?.length ? (
+        {!payments.length ? (
           <p className="text-xs font-medium text-[#10002b]/75">
             No payments recorded for this fee account yet.
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-[#c77dff]/40">
-            <table className="w-full text-left text-sm text-[#10002b]">
-              <thead className="bg-[#faf5ff] border-b border-[#c77dff]/60 text-xs font-bold text-[#10002b]">
-                <tr>
-                  <th className="p-3">Reference</th>
-                  <th className="p-3">Method</th>
-                  <th className="p-3">Phone</th>
-                  <th className="p-3">Amount</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3">Date</th>
-                  <th className="p-3">Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activeAccount.payments.map((pmt) => (
-                  <tr
-                    key={pmt.id}
-                    className="border-b border-[#c77dff]/20 last:border-b-0 hover:bg-[#faf5ff]/60"
-                  >
-                    <td className="p-3 font-mono text-xs font-semibold">
-                      {pmt.reference_code}
-                    </td>
-                    <td className="p-3">{pmt.method_display || pmt.method}</td>
-                    <td className="p-3">{pmt.payer_phone || "-"}</td>
-                    <td className="p-3 font-bold text-[#5a189a]">
-                      KES {formatKes(pmt.amount)}
-                    </td>
-                    <td className="p-3">
-                      <span
-                        className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                          pmt.status === "COMPLETED"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : pmt.status === "PENDING"
-                            ? "bg-amber-100 text-amber-800"
-                            : "bg-red-100 text-red-800"
-                        }`}
-                      >
-                        {pmt.status_display || pmt.status}
-                      </span>
-                    </td>
-                    <td className="p-3 text-xs">
-                      {pmt.paid_at ? new Date(pmt.paid_at).toLocaleString() : "-"}
-                    </td>
-                    <td className="p-3 whitespace-nowrap">
-                      {pmt.status === "COMPLETED" && (
-                        <button
-                          type="button"
-                          onClick={() => receiptFor(pmt)}
-                          className="px-2.5 py-1 rounded-lg bg-[#7b2cbf] text-white text-xs font-bold hover:bg-[#5a189a] cursor-pointer"
-                        >
-                          Receipt
-                        </button>
-                      )}
-                      {pmt.status === "PENDING" && (
-                        <button
-                          type="button"
-                          onClick={() => checkStatus(pmt)}
-                          className="px-2.5 py-1 rounded-lg border border-[#c77dff] bg-[#faf5ff] text-[#5a189a] text-xs font-bold hover:bg-[#f3e8ff] cursor-pointer"
-                        >
-                          Check status
-                        </button>
-                      )}
-                      {pmt.status === "FAILED" && !fullyPaid && (
-                        <button
-                          type="button"
-                          onClick={() => retryPayment(pmt)}
-                          className="px-2.5 py-1 rounded-lg border border-red-300 bg-red-50 text-red-700 text-xs font-bold hover:bg-red-100 cursor-pointer"
-                        >
-                          Retry
-                        </button>
-                      )}
-                    </td>
+          <div className="space-y-3">
+            <div className="overflow-x-auto rounded-xl border border-[#c77dff]/40">
+              <table className="w-full text-left text-sm text-[#10002b]">
+                <thead className="bg-[#faf5ff] border-b border-[#c77dff]/60 text-xs font-bold text-[#10002b]">
+                  <tr>
+                    <th className="p-3">Reference</th>
+                    <th className="p-3">Method</th>
+                    <th className="p-3">Phone</th>
+                    <th className="p-3">Amount</th>
+                    <th className="p-3">Status</th>
+                    <th className="p-3">Date</th>
+                    <th className="p-3">Action</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {pager.pageItems.map((pmt) => (
+                    <tr
+                      key={pmt.id}
+                      className="border-b border-[#c77dff]/20 last:border-b-0 hover:bg-[#faf5ff]/60"
+                    >
+                      <td className="p-3 font-mono text-xs font-semibold">
+                        {pmt.reference_code}
+                      </td>
+                      <td className="p-3">{pmt.method_display || pmt.method}</td>
+                      <td className="p-3">{pmt.payer_phone || "-"}</td>
+                      <td className="p-3 font-bold text-[#5a189a]">
+                        KES {formatKes(pmt.amount)}
+                      </td>
+                      <td className="p-3">
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                            pmt.status === "COMPLETED"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : pmt.status === "PENDING"
+                              ? "bg-amber-100 text-amber-800"
+                              : "bg-red-100 text-red-800"
+                          }`}
+                        >
+                          {pmt.status_display || pmt.status}
+                        </span>
+                      </td>
+                      <td className="p-3 text-xs">
+                        {pmt.paid_at ? new Date(pmt.paid_at).toLocaleString() : "-"}
+                      </td>
+                      <td className="p-3 whitespace-nowrap">
+                        {pmt.status === "COMPLETED" && (
+                          <button
+                            type="button"
+                            onClick={() => receiptFor(pmt)}
+                            className="px-2.5 py-1 rounded-lg bg-[#7b2cbf] text-white text-xs font-bold hover:bg-[#5a189a] cursor-pointer"
+                          >
+                            Receipt
+                          </button>
+                        )}
+                        {pmt.status === "PENDING" && (
+                          <button
+                            type="button"
+                            onClick={() => checkStatus(pmt)}
+                            className="px-2.5 py-1 rounded-lg border border-[#c77dff] bg-[#faf5ff] text-[#5a189a] text-xs font-bold hover:bg-[#f3e8ff] cursor-pointer"
+                          >
+                            Check status
+                          </button>
+                        )}
+                        {pmt.status === "FAILED" && !fullyPaid && (
+                          <button
+                            type="button"
+                            onClick={() => retryPayment(pmt)}
+                            className="px-2.5 py-1 rounded-lg border border-red-300 bg-red-50 text-red-700 text-xs font-bold hover:bg-red-100 cursor-pointer"
+                          >
+                            Retry
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <Pagination pager={pager} unit="Payments" />
           </div>
         )}
       </section>
