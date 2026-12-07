@@ -17,10 +17,32 @@ import TeacherDashboard from "./components/dashboards/TeacherDashboard";
 import StudentDashboard from "./components/dashboards/StudentDashboard";
 import WorkersSection from "./components/dashboards/WorkersSection";
 
+function getStoredToken() {
+  return (
+    localStorage.getItem("access_token") ||
+    localStorage.getItem("access") ||
+    localStorage.getItem("worker_access_token") ||
+    ""
+  );
+}
+
+function getStoredUser() {
+  try {
+    const rawUser = localStorage.getItem("current_user");
+    return rawUser ? JSON.parse(rawUser) : null;
+  } catch {
+    return null;
+  }
+}
+
 function resolveStoredRole(token) {
   const savedRole = localStorage.getItem("user_role");
   if (savedRole) {
     return String(savedRole).trim().toLowerCase();
+  }
+  const storedUser = getStoredUser();
+  if (storedUser?.role) {
+    return String(storedUser.role).trim().toLowerCase();
   }
   if (!token) return "";
   try {
@@ -38,10 +60,7 @@ function resolveStoredRole(token) {
 }
 
 function DashboardRedirect() {
-  const token =
-    localStorage.getItem("access_token") ||
-    localStorage.getItem("access") ||
-    localStorage.getItem("worker_access_token");
+  const token = getStoredToken();
 
   if (!token) {
     return <Navigate to="/signin" replace />;
@@ -58,20 +77,14 @@ function DashboardRedirect() {
   return <Navigate to="/signin" replace />;
 }
 
-function WorkerPortalRouteView() {
-  const token =
-    localStorage.getItem("access_token") ||
-    localStorage.getItem("access") ||
-    localStorage.getItem("worker_access_token") ||
-    "";
+function AdminDashboardRouteView() {
+  const currentUser = getStoredUser();
+  return <AdminDashboard currentUser={currentUser} />;
+}
 
-  let currentUser = null;
-  try {
-    const rawUser = localStorage.getItem("current_user");
-    if (rawUser) currentUser = JSON.parse(rawUser);
-  } catch {
-    currentUser = null;
-  }
+function WorkerPortalRouteView() {
+  const token = getStoredToken();
+  const currentUser = getStoredUser();
 
   return <WorkersSection currentUser={currentUser} role="worker" token={token} />;
 }
@@ -123,7 +136,7 @@ function App() {
         element={
           <ProtectedRoute allowedRoles={["admin"]}>
             <MainLayout userRole="admin">
-              <AdminDashboard />
+              <AdminDashboardRouteView />
             </MainLayout>
           </ProtectedRoute>
         }

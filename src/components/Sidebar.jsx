@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Home,
@@ -23,7 +23,7 @@ import {
   X,
 } from 'lucide-react';
 
-const roleMenus = {
+const ROLE_MENUS = {
   teacher: [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'overview', label: 'Overview Dashboard', icon: BookOpen },
@@ -70,29 +70,54 @@ const roleMenus = {
   ],
 };
 
+function normalizeRole(rawRole) {
+  if (!rawRole) return '';
+  const cleaned = String(rawRole).trim().toLowerCase();
+  if (cleaned === 'school_admin' || cleaned === 'principal' || cleaned === 'superuser') {
+    return 'admin';
+  }
+  return ROLE_MENUS[cleaned] ? cleaned : cleaned;
+}
+
 export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, onLogout }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  // Keep the active tab in sync with the URL, and redirect bare /dashboard/<role> to overview.
-  useEffect(() => {
-    const pathSegments = location.pathname.split('/');
-    const currentSubRoute = pathSegments[3];
+  const effectiveRole = useMemo(() => {
+    const fromProp = normalizeRole(userRole || baseRole);
+    if (fromProp) return fromProp;
 
-    if (currentSubRoute && typeof setActiveTab === 'function') {
-      setActiveTab(currentSubRoute);
+    const pathSegments = location.pathname.split('/').filter(Boolean);
+    if (pathSegments[0] === 'dashboard' && pathSegments[1]) {
+      const fromUrl = normalizeRole(pathSegments[1]);
+      if (fromUrl) return fromUrl;
+    }
+
+    const fromStorage = normalizeRole(localStorage.getItem('user_role'));
+    return fromStorage || 'admin';
+  }, [userRole, baseRole, location.pathname]);
+
+  // Keep the active tab in sync with the URL, and redirect bare /dashboard/<role> to default tab.
+  useEffect(() => {
+    const pathSegments = location.pathname.split('/').filter(Boolean);
+    const currentSubRoute = pathSegments[2];
+    const defaultTab = effectiveRole === 'worker' ? 'workers' : 'overview';
+
+    if (currentSubRoute) {
+      if (typeof setActiveTab === 'function') {
+        setActiveTab(currentSubRoute);
+      }
     } else if (
-      location.pathname === `/dashboard/${userRole}` ||
-      location.pathname === `/dashboard/${userRole}/`
+      location.pathname === `/dashboard/${effectiveRole}` ||
+      location.pathname === `/dashboard/${effectiveRole}/`
     ) {
-      const defaultTab = userRole === 'worker' ? 'workers' : 'overview';
       if (typeof setActiveTab === 'function') {
         setActiveTab(defaultTab);
       }
-      navigate(`/dashboard/${userRole}/${defaultTab}`, { replace: true });
+      navigate(`/dashboard/${effectiveRole}/${defaultTab}`, { replace: true });
     }
-  }, [location.pathname, userRole, navigate, setActiveTab]);
+  }, [location.pathname, effectiveRole, navigate, setActiveTab]);
 
   // Close the mobile drawer whenever the route changes.
   useEffect(() => {
@@ -130,16 +155,26 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
     localStorage.removeItem('refresh_token');
     localStorage.removeItem('refresh');
     localStorage.removeItem('worker_access_token');
+    localStorage.removeItem('worker_refresh_token');
+    localStorage.removeItem('user_role');
     if (typeof onLogout === 'function') {
       onLogout();
     }
     navigate('/signin');
   };
 
-  const menuItems = roleMenus[userRole] || [];
+  const menuItems = ROLE_MENUS[effectiveRole] || ROLE_MENUS.admin;
 
-  const handleGoHome = () => {
-    navigate('/');
+  const handleNavClick = (tabId) => {
+    setMobileOpen(false);
+    if (tabId === 'home') {
+      navigate('/');
+      return;
+    }
+    if (typeof setActiveTab === 'function') {
+      setActiveTab(tabId);
+    }
+    navigate(`/dashboard/${effectiveRole}/${tabId}`);
   };
 
   return (
@@ -161,11 +196,12 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
               Smart<span className="text-[#c77dff]">Academic</span>
             </h1>
             <span className="block text-[9px] font-extrabold uppercase tracking-wider text-[#c77dff] truncate">
-              {userRole} Portal
+              {effectiveRole} Portal
             </span>
           </div>
         </div>
         <button
+          type="button"
           onClick={() => setMobileOpen(true)}
           aria-label="Open menu"
           aria-expanded={mobileOpen}
@@ -186,6 +222,7 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
 
       {/* Sidebar */}
       <aside
+        aria-label="Sidebar navigation"
         className={`fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] h-dvh overflow-y-auto flex flex-col justify-between p-4
           border-r border-[#c77dff]/30 shadow-xl font-sans
           transform transition-transform duration-200 ease-out
@@ -208,12 +245,13 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
                   Smart<span className="text-[#c77dff]">Academic</span>
                 </h1>
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#c77dff]">
-                  {userRole} Portal
+                  {effectiveRole} Portal
                 </span>
               </div>
             </div>
 
             <button
+              type="button"
               onClick={() => setMobileOpen(false)}
               aria-label="Close menu"
               className="lg:hidden p-1.5 rounded-lg text-white hover:bg-[#c77dff]/20 transition-colors cursor-pointer"
@@ -229,21 +267,12 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
               // The parent "Report Card" item lives at both /overview and /report-card.
               const isActive =
                 activeTab === tab.id ||
-                (userRole === 'parent' && tab.id === 'overview' && activeTab === 'report-card');
+                (effectiveRole === 'parent' && tab.id === 'overview' && activeTab === 'report-card');
               return (
                 <button
                   key={tab.id}
-                  onClick={() => {
-                    if (tab.id === 'home') {
-                      handleGoHome();
-                    } else {
-                      if (typeof setActiveTab === 'function') {
-                        setActiveTab(tab.id);
-                      }
-                      navigate(`/dashboard/${userRole}/${tab.id}`);
-                    }
-                    setMobileOpen(false);
-                  }}
+                  type="button"
+                  onClick={() => handleNavClick(tab.id)}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 lg:py-2 cursor-pointer rounded-xl text-xs font-bold transition-all text-left ${
                     isActive
                       ? 'bg-[#c77dff] text-[#10002b] shadow-lg shadow-[#c77dff]/30 font-black'
@@ -265,6 +294,7 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
         <div className="space-y-2 mt-6 pb-2">
           <div className="pt-2 border-t border-[#c77dff]/30">
             <button
+              type="button"
               onClick={handleSignOut}
               className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold text-red-300 hover:bg-red-500/20 transition-colors cursor-pointer"
             >

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import Navbar from "./Navbar";
 import Footer from "../pages/Footer";
@@ -6,23 +6,45 @@ import Sidebar from "./Sidebar";
 
 const SIDEBAR_ROLES = new Set(["admin", "teacher", "student", "parent", "worker"]);
 
+function resolveRole(userRole, pathname) {
+  const propRole = String(userRole || "").trim().toLowerCase();
+  if (SIDEBAR_ROLES.has(propRole)) {
+    return propRole;
+  }
+  const pathRole = pathname
+    .split("/")
+    .filter(Boolean)
+    .find((seg) => SIDEBAR_ROLES.has(seg.toLowerCase()));
+  return pathRole ? pathRole.toLowerCase() : "";
+}
+
 function MainLayout({ userRole, children }) {
   const location = useLocation();
-  const [activeTab, setActiveTab] = useState("overview");
+
+  const normalizedRole = useMemo(
+    () => resolveRole(userRole, location.pathname),
+    [userRole, location.pathname]
+  );
+
+  const [activeTab, setActiveTab] = useState(() =>
+    normalizedRole === "worker" ? "workers" : "overview"
+  );
 
   useEffect(() => {
+    if (!normalizedRole) return;
     const parts = location.pathname.split("/").filter(Boolean);
-    const lastPart = parts[parts.length - 1];
-    if (lastPart && lastPart !== userRole && lastPart !== "dashboard") {
-      setActiveTab(lastPart);
-    } else if (parts.includes("dashboard")) {
-      setActiveTab(userRole === "worker" ? "workers" : "overview");
-    }
-  }, [location.pathname, userRole]);
+    const dashboardIndex = parts.indexOf("dashboard");
+    const subTab =
+      dashboardIndex !== -1 && parts[dashboardIndex + 1] === normalizedRole
+        ? parts[dashboardIndex + 2]
+        : null;
 
-  const normalizedRole =
-    userRole ||
-    location.pathname.split("/").find((seg) => SIDEBAR_ROLES.has(seg));
+    if (subTab) {
+      setActiveTab(subTab);
+    } else {
+      setActiveTab(normalizedRole === "worker" ? "workers" : "overview");
+    }
+  }, [location.pathname, normalizedRole]);
 
   if (normalizedRole && SIDEBAR_ROLES.has(normalizedRole)) {
     const content = children
@@ -47,6 +69,7 @@ function MainLayout({ userRole, children }) {
       <div className="min-h-screen flex flex-col lg:flex-row bg-[#faf5ff] text-[#10002b]">
         <Sidebar
           userRole={normalizedRole}
+          baseRole={normalizedRole}
           activeTab={activeTab}
           setActiveTab={setActiveTab}
         />
