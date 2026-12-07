@@ -22,7 +22,12 @@ function resolveTabFromPath(pathname) {
   if (pathname.includes('/dashboard/admin/students')) return 'students';
   if (pathname.includes('/dashboard/admin/classrooms')) return 'classrooms';
   if (pathname.includes('/dashboard/admin/attendance')) return 'attendance';
+  if (pathname.includes('/dashboard/admin/workers')) return 'workers';
   if (pathname.includes('/dashboard/admin/overview')) return 'overview';
+
+  // Worker tabs
+  if (pathname.includes('/dashboard/worker/attendance')) return 'attendance';
+  if (pathname.includes('/dashboard/worker/overview')) return 'overview';
 
   // Parent tabs
   if (pathname.includes('/dashboard/parent/fees')) return 'fees';
@@ -62,9 +67,17 @@ export default function MainDashboard() {
     displayRole = 'teacher';
   } else if (location.pathname.includes('/dashboard/admin')) {
     displayRole = 'admin';
+  } else if (location.pathname.includes('/dashboard/worker')) {
+    displayRole = 'worker';
   } else if (location.pathname.includes('/dashboard/parent')) {
     displayRole = 'parent';
   }
+
+  const fallbackRole = ['student', 'teacher', 'admin', 'worker', 'parent'].includes(
+    displayRole
+  )
+    ? displayRole
+    : 'student';
 
   useEffect(() => {
     const matchedTab = resolveTabFromPath(location.pathname);
@@ -130,12 +143,22 @@ export default function MainDashboard() {
           />
 
           {/* Admin: AdminDashboard reads the tab from the URL itself
-              (including /fees), so one catch-all route is enough. */}
+              (including /fees and /workers), so one catch-all route is enough. */}
           <Route
             path="admin/*"
             element={
               <ProtectedRoute allowedRoles={['admin']}>
                 <AdminDashboard />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Worker routes (replace element with your WorkerAttendance / WorkerDashboard component when ready) */}
+          <Route
+            path="worker/*"
+            element={
+              <ProtectedRoute allowedRoles={['worker', 'admin']}>
+                <Navigate to="/dashboard/admin/overview" replace />
               </ProtectedRoute>
             }
           />
@@ -170,7 +193,7 @@ export default function MainDashboard() {
 
           <Route
             path="*"
-            element={<Navigate to={`/dashboard/${displayRole}/overview`} replace />}
+            element={<Navigate to={`/dashboard/${fallbackRole}/overview`} replace />}
           />
         </Routes>
       </div>
