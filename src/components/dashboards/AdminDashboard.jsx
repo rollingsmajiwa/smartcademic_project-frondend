@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import * as pdfjsLib from 'pdfjs-dist';
@@ -13,10 +13,12 @@ import AdminParentLinks from '../admin/AdminParentLinks';
 import WorkersSection from './WorkersSection';
 import TeacherPayrollSection from './TeacherPayrollSection';
 
-const API_ORIGIN = import.meta.env.VITE_API_URL || 'https://smartcademic-project.onrender.com';
+const API_ORIGIN =
+  import.meta.env.VITE_API_URL || 'https://smartcademic-project.onrender.com';
 const EMAIL_REGEX = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const BULK_BATCH_SIZE = 10;
 const FEE_POLL_MS = 30000;
+const SEVEN_AM_MINUTES = 420;
 
 // ---------- Shared class strings ----------
 const thClass =
@@ -70,8 +72,16 @@ async function extractEmailsFromPdf(file) {
 export default function AdminDashboard({ currentUser = null }) {
   const location = useLocation();
   const navigate = useNavigate();
+  const mountedRef = useRef(true);
 
-  const getActiveTab = () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const activeTab = useMemo(() => {
     const path = location.pathname;
     if (path.includes('/teachers')) return 'teachers';
     if (path.includes('/students')) return 'students';
@@ -82,9 +92,7 @@ export default function AdminDashboard({ currentUser = null }) {
     if (path.includes('/parents')) return 'parents';
     if (path.includes('/fees')) return 'fees';
     return 'overview';
-  };
-
-  const activeTab = getActiveTab();
+  }, [location.pathname]);
 
   // Data States
   const [teachers, setTeachers] = useState([]);
@@ -126,14 +134,17 @@ export default function AdminDashboard({ currentUser = null }) {
     return { byId, byEmail };
   }, [accountUsers]);
 
-  const getLinkedAccount = (record) => {
-    const uid =
-      typeof record.user === 'object' ? record.user?.id : record.user || record.user_id;
-    if (uid && accountLookup.byId[uid]) return accountLookup.byId[uid];
-    const email = (record.email || record.user?.email || '').trim().toLowerCase();
-    if (email && accountLookup.byEmail[email]) return accountLookup.byEmail[email];
-    return null;
-  };
+  const getLinkedAccount = useCallback(
+    (record) => {
+      const uid =
+        typeof record.user === 'object' ? record.user?.id : record.user || record.user_id;
+      if (uid && accountLookup.byId[uid]) return accountLookup.byId[uid];
+      const email = (record.email || record.user?.email || '').trim().toLowerCase();
+      if (email && accountLookup.byEmail[email]) return accountLookup.byEmail[email];
+      return null;
+    },
+    [accountLookup]
+  );
 
   // Only teachers and students need admin approval after activation.
   // Parents and admins can log in as soon as they set a password.
@@ -248,7 +259,7 @@ export default function AdminDashboard({ currentUser = null }) {
     teacher: '',
   });
 
-  const getAuthConfig = () => {
+  const getAuthConfig = useCallback(() => {
     const token = getAccessToken();
     return {
       headers: {
@@ -256,7 +267,7 @@ export default function AdminDashboard({ currentUser = null }) {
         'Content-Type': 'application/json',
       },
     };
-  };
+  }, []);
 
   const getDisplayName = (obj) => {
     if (!obj) return 'Unassigned';
@@ -270,9 +281,11 @@ export default function AdminDashboard({ currentUser = null }) {
     return obj.username || obj.user?.username || `ID: ${obj.id}`;
   };
 
-  const fetchAdminData = async () => {
-    setLoading(true);
+  const fetchAdminData = useCallback(async () => {
+    if (!getAccessToken()) return;
+    if (mountedRef.current) setLoading(true);
     try {
+      const config = getAuthConfig();
       const [
         teachersRes,
         studentsRes,
@@ -283,80 +296,137 @@ export default function AdminDashboard({ currentUser = null }) {
         exSubRes,
         usersRes,
       ] = await Promise.all([
-        axios.get(`${API_ORIGIN}/api/admin/teachers/`, getAuthConfig()).catch(() => ({ data: [] })),
-        axios.get(`${API_ORIGIN}/api/admin/students/`, getAuthConfig()).catch(() => ({ data: [] })),
-        axios.get(`${API_ORIGIN}/api/admin/classrooms/`, getAuthConfig()).catch(() => ({ data: [] })),
+        axios.get(`${API_ORIGIN}/api/admin/teachers/`, config).catch(() => ({ data: [] })),
+        axios.get(`${API_ORIGIN}/api/admin/students/`, config).catch(() => ({ data: [] })),
+        axios.get(`${API_ORIGIN}/api/admin/classrooms/`, config).catch(() => ({ data: [] })),
         axios
-          .get(`${API_ORIGIN}/api/admin/workers/`, getAuthConfig())
+          .get(`${API_ORIGIN}/api/admin/workers/`, config)
           .catch(() => ({ data: { workers: [] } })),
         axios
-          .get(`${API_ORIGIN}/api/admin/attendance/teachers/`, getAuthConfig())
+          .get(`${API_ORIGIN}/api/admin/attendance/teachers/`, config)
           .catch(() => ({ data: [] })),
         axios
-          .get(`${API_ORIGIN}/api/admin/submissions/assignments/`, getAuthConfig())
+          .get(`${API_ORIGIN}/api/admin/submissions/assignments/`, config)
           .catch(() => ({ data: [] })),
         axios
-          .get(`${API_ORIGIN}/api/admin/submissions/exams/`, getAuthConfig())
+          .get(`${API_ORIGIN}/api/admin/submissions/exams/`, config)
           .catch(() => ({ data: [] })),
         axios
-          .get(`${API_ORIGIN}/api/accounts/admin/users/`, getAuthConfig())
+          .get(`${API_ORIGIN}/api/accounts/admin/users/`, config)
           .catch(() => ({ data: [] })),
       ]);
+
+      if (!mountedRef.current) return;
 
       const workerList = Array.isArray(workersRes.data)
         ? workersRes.data
         : workersRes.data?.workers || workersRes.data?.results || [];
 
-      setTeachers(teachersRes.data);
-      setStudents(studentsRes.data);
-      setClassrooms(classRes.data);
+      setTeachers(Array.isArray(teachersRes.data) ? teachersRes.data : []);
+      setStudents(Array.isArray(studentsRes.data) ? studentsRes.data : []);
+      setClassrooms(Array.isArray(classRes.data) ? classRes.data : []);
       setWorkers(workerList);
-      setAttendanceLogs(attRes.data);
-      setAssignmentSubs(asSubRes.data);
-      setExamSubs(exSubRes.data);
+      setAttendanceLogs(Array.isArray(attRes.data) ? attRes.data : []);
+      setAssignmentSubs(Array.isArray(asSubRes.data) ? asSubRes.data : []);
+      setExamSubs(Array.isArray(exSubRes.data) ? exSubRes.data : []);
       setAccountUsers(Array.isArray(usersRes.data) ? usersRes.data : []);
     } catch (err) {
       console.error('Failed to fetch admin data:', err);
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
-  };
+  }, [getAuthConfig]);
 
-  const fetchParentsCount = () => {
+  const fetchParentsCount = useCallback(() => {
     const token = getAccessToken();
     if (!token) return;
 
     fetchAdminParents(token)
       .then((data) => {
+        if (!mountedRef.current) return;
         const list = Array.isArray(data) ? data : data.results || [];
         setParentsCount(list.length);
       })
       .catch((err) => {
         console.error('Failed to load parents count:', err);
       });
-  };
+  }, []);
 
-  const fetchFeePayments = async () => {
+  const fetchFeePayments = useCallback(async () => {
     const token = getAccessToken();
     if (!token) return;
     try {
       const data = await fetchAdminFeePayments(token);
+      if (!mountedRef.current) return;
       setFeePayments(Array.isArray(data) ? data : data.results || []);
       setFeesError('');
     } catch (err) {
+      if (!mountedRef.current) return;
       setFeesError(err.message || 'Failed to load fee payments.');
     }
-  };
+  }, []);
 
+  // Load initial admin datasets once on mount rather than re-triggering on every tab change.
   useEffect(() => {
     fetchAdminData();
     fetchParentsCount();
     fetchFeePayments();
+  }, [fetchAdminData, fetchParentsCount, fetchFeePayments]);
 
+  // Poll fee payments only while viewing the Fees tab.
+  useEffect(() => {
     if (activeTab !== 'fees') return undefined;
     const id = setInterval(fetchFeePayments, FEE_POLL_MS);
     return () => clearInterval(id);
-  }, [activeTab, location.pathname]);
+  }, [activeTab, fetchFeePayments]);
+
+  useEffect(() => {
+    const refreshUrl =
+      import.meta.env.VITE_TOKEN_REFRESH_URL ||
+      `${API_ORIGIN}/api/accounts/token/refresh/`;
+
+    const interceptorId = axios.interceptors.response.use(
+      (response) => response,
+      async (error) => {
+        const originalRequest = error.config;
+        if (
+          error.response?.status === 401 &&
+          originalRequest &&
+          !originalRequest._retry &&
+          !String(originalRequest.url || '').includes('/token/refresh/')
+        ) {
+          originalRequest._retry = true;
+          const refresh =
+            localStorage.getItem('refresh_token') ||
+            localStorage.getItem('refresh') ||
+            '';
+          if (refresh) {
+            try {
+              const refreshRes = await axios.post(refreshUrl, { refresh });
+              const nextAccess =
+                refreshRes.data?.access || refreshRes.data?.access_token;
+              if (nextAccess) {
+                localStorage.setItem('access_token', nextAccess);
+                localStorage.setItem('access', nextAccess);
+                originalRequest.headers = {
+                  ...(originalRequest.headers || {}),
+                  Authorization: `Bearer ${nextAccess}`,
+                };
+                return axios(originalRequest);
+              }
+            } catch {
+              // Fall through to standard error handling
+            }
+          }
+        }
+        return Promise.reject(error);
+      }
+    );
+
+    return () => {
+      axios.interceptors.response.eject(interceptorId);
+    };
+  }, []);
 
   const parsedBulkEmails = useMemo(() => {
     const matches = bulkInviteText.match(EMAIL_REGEX) || [];
@@ -371,7 +441,8 @@ export default function AdminDashboard({ currentUser = null }) {
     setInviteError('');
     setPdfFileName(file.name);
 
-    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    const isPdf =
+      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
     if (!isPdf) {
       setInviteError('Please select a valid PDF (.pdf) file.');
       return;
@@ -676,53 +747,6 @@ export default function AdminDashboard({ currentUser = null }) {
       alert(`Failed to delete ${role}.`);
     }
   };
-
-  useEffect(() => {
-    const refreshUrl =
-      import.meta.env.VITE_TOKEN_REFRESH_URL ||
-      `${API_ORIGIN}/api/accounts/token/refresh/`;
-
-    const interceptorId = axios.interceptors.response.use(
-      (response) => response,
-      async (error) => {
-        const originalRequest = error.config;
-        if (
-          error.response?.status === 401 &&
-          originalRequest &&
-          !originalRequest._retry
-        ) {
-          originalRequest._retry = true;
-          const refresh =
-            localStorage.getItem('refresh_token') ||
-            localStorage.getItem('refresh') ||
-            '';
-          if (refresh) {
-            try {
-              const refreshRes = await axios.post(refreshUrl, { refresh });
-              const nextAccess =
-                refreshRes.data?.access || refreshRes.data?.access_token;
-              if (nextAccess) {
-                localStorage.setItem('access_token', nextAccess);
-                localStorage.setItem('access', nextAccess);
-                originalRequest.headers = {
-                  ...(originalRequest.headers || {}),
-                  Authorization: `Bearer ${nextAccess}`,
-                };
-                return axios(originalRequest);
-              }
-            } catch {
-              // Fall through to standard error handling
-            }
-          }
-        }
-        return Promise.reject(error);
-      }
-    );
-
-    return () => {
-      axios.interceptors.response.eject(interceptorId);
-    };
-  }, []);
 
   const renderApprovalBadge = (record) => {
     const acc = getLinkedAccount(record);
@@ -1270,7 +1294,6 @@ export default function AdminDashboard({ currentUser = null }) {
                 let clockOutTime = 'N/A';
                 let status = 'Absent';
                 let badgeClass = 'bg-red-100 text-red-800 border-red-300';
-                const SEVEN_AM_MINUTES = 420;
 
                 if (log) {
                   const rawIn = log.check_in_time || log.timestamp;
@@ -1820,6 +1843,12 @@ export default function AdminDashboard({ currentUser = null }) {
             </form>
           </div>
         </div>
+      )}
+
+      {loading && (
+        <p className="text-xs text-[#10002b]/70 font-semibold">
+          Syncing dashboard records...
+        </p>
       )}
     </div>
   );
