@@ -219,6 +219,8 @@ export default function ParentDashboard({
   const activeChild =
     children.find((c) => c.id === Number(selectedChildId)) || null;
 
+  const filterResetKey = `${selectedChildId ?? ""}|${activeTab}|${term}|${year}`;
+
   const controlClass =
     "rounded-xl border border-[#c77dff]/60 bg-white px-3 py-1.5 text-sm font-medium text-[#10002b] focus:border-[#7b2cbf] focus:outline-none focus:ring-2 focus:ring-[#c77dff]/40";
 
@@ -436,7 +438,6 @@ export default function ParentDashboard({
               <option value="Term 1 2026">Term 1 2026</option>
               <option value="Term 2 2026">Term 2 2026</option>
               <option value="Term 3 2026">Term 3 2026</option>
-              
             </select>
             {activeTab !== "fees" && (
               <input
@@ -463,9 +464,15 @@ export default function ParentDashboard({
           Loading records...
         </div>
       ) : activeTab === "overview" || activeTab === "report-card" ? (
-        <ReportCardPanel reportCard={reportCard} />
+        <ReportCardPanel
+          key={filterResetKey}
+          reportCard={reportCard}
+        />
       ) : activeTab === "marks" ? (
-        <MarksPanel marks={marks} />
+        <MarksPanel
+          key={filterResetKey}
+          marks={marks}
+        />
       ) : activeTab === "fees" ? (
         <FeesPanel
           token={token}
@@ -476,13 +483,55 @@ export default function ParentDashboard({
           onPaymentInitiated={() => refreshFees(selectedChildId, term)}
         />
       ) : (
-        <SubmissionsPanel submissions={submissions} />
+        <SubmissionsPanel
+          key={filterResetKey}
+          submissions={submissions}
+        />
       )}
     </div>
   );
 }
 
-function ReportCardPanel({ reportCard }) {
+function PaginationBar({ page, totalPages, totalItems, pageSize, onPageChange }) {
+  if (totalItems <= pageSize) return null;
+
+  const start = (page - 1) * pageSize + 1;
+  const end = Math.min(page * pageSize, totalItems);
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-[#faf5ff] border-t border-[#c77dff]/40 text-xs font-medium text-[#10002b]">
+      <span>
+        Showing <strong>{start}</strong>–<strong>{end}</strong> of{" "}
+        <strong>{totalItems}</strong>
+      </span>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => onPageChange(Math.max(1, page - 1))}
+          disabled={page <= 1}
+          className="px-3 py-1 rounded-lg border border-[#c77dff]/60 bg-white font-bold text-[#5a189a] hover:bg-[#f3e8ff] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+        >
+          Previous
+        </button>
+        <span className="px-2 font-bold text-[#10002b]">
+          Page {page} of {totalPages}
+        </span>
+        <button
+          type="button"
+          onClick={() => onPageChange(Math.min(totalPages, page + 1))}
+          disabled={page >= totalPages}
+          className="px-3 py-1 rounded-lg border border-[#c77dff]/60 bg-white font-bold text-[#5a189a] hover:bg-[#f3e8ff] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ReportCardPanel({ reportCard, pageSize = 8 }) {
+  const [page, setPage] = useState(1);
+
   if (!reportCard || !reportCard.subjects?.length) {
     return (
       <div className="p-4 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff] text-sm font-medium text-[#10002b]/75">
@@ -490,6 +539,14 @@ function ReportCardPanel({ reportCard }) {
       </div>
     );
   }
+
+  const subjects = reportCard.subjects;
+  const totalPages = Math.max(1, Math.ceil(subjects.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedSubjects = subjects.slice(
+    (safePage - 1) * pageSize,
+    safePage * pageSize
+  );
 
   return (
     <div className="space-y-4">
@@ -525,7 +582,7 @@ function ReportCardPanel({ reportCard }) {
             </tr>
           </thead>
           <tbody>
-            {reportCard.subjects.map((row) => (
+            {paginatedSubjects.map((row) => (
               <tr
                 key={row.subject_code}
                 className="border-b border-[#c77dff]/30 last:border-b-0 hover:bg-[#faf5ff]/60"
@@ -540,12 +597,21 @@ function ReportCardPanel({ reportCard }) {
             ))}
           </tbody>
         </table>
+        <PaginationBar
+          page={safePage}
+          totalPages={totalPages}
+          totalItems={subjects.length}
+          pageSize={pageSize}
+          onPageChange={setPage}
+        />
       </div>
     </div>
   );
 }
 
-function MarksPanel({ marks }) {
+function MarksPanel({ marks, pageSize = 8 }) {
+  const [page, setPage] = useState(1);
+
   if (!marks.length) {
     return (
       <div className="p-4 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff] text-sm font-medium text-[#10002b]/75">
@@ -553,6 +619,13 @@ function MarksPanel({ marks }) {
       </div>
     );
   }
+
+  const totalPages = Math.max(1, Math.ceil(marks.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedMarks = marks.slice(
+    (safePage - 1) * pageSize,
+    safePage * pageSize
+  );
 
   return (
     <div className="overflow-x-auto rounded-xl border border-[#c77dff]/60 bg-white">
@@ -567,7 +640,7 @@ function MarksPanel({ marks }) {
           </tr>
         </thead>
         <tbody>
-          {marks.map((item) => (
+          {paginatedMarks.map((item) => (
             <tr
               key={item.id}
               className="border-b border-[#c77dff]/30 last:border-b-0 hover:bg-[#faf5ff]/60"
@@ -583,12 +656,38 @@ function MarksPanel({ marks }) {
           ))}
         </tbody>
       </table>
+      <PaginationBar
+        page={safePage}
+        totalPages={totalPages}
+        totalItems={marks.length}
+        pageSize={pageSize}
+        onPageChange={setPage}
+      />
     </div>
   );
 }
 
-function SubmissionsPanel({ submissions }) {
+function SubmissionsPanel({ submissions, pageSize = 8 }) {
   const { assignments, exams } = submissions;
+  const [assignmentPage, setAssignmentPage] = useState(1);
+  const [examPage, setExamPage] = useState(1);
+
+  const assignmentTotalPages = Math.max(
+    1,
+    Math.ceil(assignments.length / pageSize)
+  );
+  const safeAssignmentPage = Math.min(assignmentPage, assignmentTotalPages);
+  const paginatedAssignments = assignments.slice(
+    (safeAssignmentPage - 1) * pageSize,
+    safeAssignmentPage * pageSize
+  );
+
+  const examTotalPages = Math.max(1, Math.ceil(exams.length / pageSize));
+  const safeExamPage = Math.min(examPage, examTotalPages);
+  const paginatedExams = exams.slice(
+    (safeExamPage - 1) * pageSize,
+    safeExamPage * pageSize
+  );
 
   return (
     <div className="space-y-6">
@@ -609,7 +708,7 @@ function SubmissionsPanel({ submissions }) {
                 </tr>
               </thead>
               <tbody>
-                {assignments.map((a) => (
+                {paginatedAssignments.map((a) => (
                   <tr
                     key={a.id}
                     className="border-b border-[#c77dff]/30 last:border-b-0 hover:bg-[#faf5ff]/60"
@@ -623,6 +722,13 @@ function SubmissionsPanel({ submissions }) {
                 ))}
               </tbody>
             </table>
+            <PaginationBar
+              page={safeAssignmentPage}
+              totalPages={assignmentTotalPages}
+              totalItems={assignments.length}
+              pageSize={pageSize}
+              onPageChange={setAssignmentPage}
+            />
           </div>
         )}
       </section>
@@ -645,7 +751,7 @@ function SubmissionsPanel({ submissions }) {
                 </tr>
               </thead>
               <tbody>
-                {exams.map((ex) => (
+                {paginatedExams.map((ex) => (
                   <tr
                     key={ex.id}
                     className="border-b border-[#c77dff]/30 last:border-b-0 hover:bg-[#faf5ff]/60"
@@ -660,6 +766,13 @@ function SubmissionsPanel({ submissions }) {
                 ))}
               </tbody>
             </table>
+            <PaginationBar
+              page={safeExamPage}
+              totalPages={examTotalPages}
+              totalItems={exams.length}
+              pageSize={pageSize}
+              onPageChange={setExamPage}
+            />
           </div>
         )}
       </section>
