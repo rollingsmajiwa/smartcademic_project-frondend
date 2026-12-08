@@ -8,6 +8,10 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { usePagination, Pagination } from './Pagination';
 import { fetchAdminParents, fetchAdminFeePayments } from './parentPortal';
+import {
+  getAccessToken as getAuthAccessToken,
+  installAxiosRefresh,
+} from './authRefresh';
 import AdminFees from './AdminFees';
 import AdminParentLinks from '../admin/AdminParentLinks';
 import WorkersSection from './WorkersSection';
@@ -19,6 +23,7 @@ const EMAIL_REGEX = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const BULK_BATCH_SIZE = 10;
 const FEE_POLL_MS = 30000;
 const SEVEN_AM_MINUTES = 420;
+const FOUR_THIRTY_PM_MINUTES = 990;
 
 // ---------- Shared class strings ----------
 const thClass =
@@ -35,9 +40,30 @@ const editBtnClass =
 const deleteBtnClass =
   'py-1.5 px-3 text-xs font-bold text-red-600 bg-red-50 hover:bg-red-100 rounded-xl border border-red-200 transition-colors cursor-pointer';
 
+const EMPTY_FORM = {
+  username: '',
+  email: '',
+  password: '',
+  raw_password: '',
+  first_name: '',
+  surname: '',
+  last_name: '',
+  tsc_number: '',
+  admission_number: '',
+  gender: 'Male',
+  classroom: '',
+  date_admitted: new Date().toISOString().split('T')[0],
+  date_joined: new Date().toISOString().split('T')[0],
+  name: '',
+  teacher: '',
+};
+
 // Single place that reads the JWT, so every request and child component agrees.
 const getAccessToken = () =>
-  localStorage.getItem('access_token') || localStorage.getItem('access') || '';
+  getAuthAccessToken('') ||
+  localStorage.getItem('access_token') ||
+  localStorage.getItem('access') ||
+  '';
 
 const formatKes = (v) =>
   Number(v || 0).toLocaleString('en-KE', {
@@ -79,6 +105,13 @@ export default function AdminDashboard({ currentUser = null }) {
     return () => {
       mountedRef.current = false;
     };
+  }, []);
+
+  useEffect(() => {
+    if (typeof installAxiosRefresh === 'function') {
+      return installAxiosRefresh(axios);
+    }
+    return undefined;
   }, []);
 
   const activeTab = useMemo(() => {
@@ -137,9 +170,13 @@ export default function AdminDashboard({ currentUser = null }) {
   const getLinkedAccount = useCallback(
     (record) => {
       const uid =
-        typeof record.user === 'object' ? record.user?.id : record.user || record.user_id;
+        typeof record.user === 'object'
+          ? record.user?.id
+          : record.user || record.user_id;
       if (uid && accountLookup.byId[uid]) return accountLookup.byId[uid];
-      const email = (record.email || record.user?.email || '').trim().toLowerCase();
+      const email = (record.email || record.user?.email || '')
+        .trim()
+        .toLowerCase();
       if (email && accountLookup.byEmail[email]) return accountLookup.byEmail[email];
       return null;
     },
@@ -241,23 +278,7 @@ export default function AdminDashboard({ currentUser = null }) {
   const [singleEmailError, setSingleEmailError] = useState('');
   const [bulkResult, setBulkResult] = useState(null);
 
-  const [formData, setFormData] = useState({
-    username: '',
-    email: '',
-    password: '',
-    raw_password: '',
-    first_name: '',
-    surname: '',
-    last_name: '',
-    tsc_number: '',
-    admission_number: '',
-    gender: 'Male',
-    classroom: '',
-    date_admitted: new Date().toISOString().split('T')[0],
-    date_joined: new Date().toISOString().split('T')[0],
-    name: '',
-    teacher: '',
-  });
+  const [formData, setFormData] = useState(EMPTY_FORM);
 
   const getAuthConfig = useCallback(() => {
     const token = getAccessToken();
@@ -296,9 +317,15 @@ export default function AdminDashboard({ currentUser = null }) {
         exSubRes,
         usersRes,
       ] = await Promise.all([
-        axios.get(`${API_ORIGIN}/api/admin/teachers/`, config).catch(() => ({ data: [] })),
-        axios.get(`${API_ORIGIN}/api/admin/students/`, config).catch(() => ({ data: [] })),
-        axios.get(`${API_ORIGIN}/api/admin/classrooms/`, config).catch(() => ({ data: [] })),
+        axios
+          .get(`${API_ORIGIN}/api/admin/teachers/`, config)
+          .catch(() => ({ data: [] })),
+        axios
+          .get(`${API_ORIGIN}/api/admin/students/`, config)
+          .catch(() => ({ data: [] })),
+        axios
+          .get(`${API_ORIGIN}/api/admin/classrooms/`, config)
+          .catch(() => ({ data: [] })),
         axios
           .get(`${API_ORIGIN}/api/admin/workers/`, config)
           .catch(() => ({ data: { workers: [] } })),
@@ -366,7 +393,7 @@ export default function AdminDashboard({ currentUser = null }) {
     }
   }, []);
 
-  // Load initial admin datasets once on mount rather than re-triggering on every tab change.
+  // Load initial admin datasets once on mount.
   useEffect(() => {
     fetchAdminData();
     fetchParentsCount();
@@ -379,54 +406,6 @@ export default function AdminDashboard({ currentUser = null }) {
     const id = setInterval(fetchFeePayments, FEE_POLL_MS);
     return () => clearInterval(id);
   }, [activeTab, fetchFeePayments]);
-
-  useEffect(() => {
-    const refreshUrl =
-      import.meta.env.VITE_TOKEN_REFRESH_URL ||
-      `${API_ORIGIN}/api/accounts/token/refresh/`;
-
-    const interceptorId = axios.interceptors.response.use(
-      (response) => response,
-      async (error) => {
-        const originalRequest = error.config;
-        if (
-          error.response?.status === 401 &&
-          originalRequest &&
-          !originalRequest._retry &&
-          !String(originalRequest.url || '').includes('/token/refresh/')
-        ) {
-          originalRequest._retry = true;
-          const refresh =
-            localStorage.getItem('refresh_token') ||
-            localStorage.getItem('refresh') ||
-            '';
-          if (refresh) {
-            try {
-              const refreshRes = await axios.post(refreshUrl, { refresh });
-              const nextAccess =
-                refreshRes.data?.access || refreshRes.data?.access_token;
-              if (nextAccess) {
-                localStorage.setItem('access_token', nextAccess);
-                localStorage.setItem('access', nextAccess);
-                originalRequest.headers = {
-                  ...(originalRequest.headers || {}),
-                  Authorization: `Bearer ${nextAccess}`,
-                };
-                return axios(originalRequest);
-              }
-            } catch {
-              // Fall through to standard error handling
-            }
-          }
-        }
-        return Promise.reject(error);
-      }
-    );
-
-    return () => {
-      axios.interceptors.response.eject(interceptorId);
-    };
-  }, []);
 
   const parsedBulkEmails = useMemo(() => {
     const matches = bulkInviteText.match(EMAIL_REGEX) || [];
@@ -493,26 +472,15 @@ export default function AdminDashboard({ currentUser = null }) {
   };
 
   const openCreateModal = (role) => {
+    const today = new Date().toISOString().split('T')[0];
     setUserRoleType(role);
     setModalMode('create');
     setSelectedUserId(null);
     setSelectedAccountUserId(null);
     setFormData({
-      username: '',
-      email: '',
-      password: '',
-      raw_password: '',
-      first_name: '',
-      surname: '',
-      last_name: '',
-      tsc_number: '',
-      admission_number: '',
-      gender: 'Male',
-      classroom: '',
-      date_admitted: new Date().toISOString().split('T')[0],
-      date_joined: new Date().toISOString().split('T')[0],
-      name: '',
-      teacher: '',
+      ...EMPTY_FORM,
+      date_admitted: today,
+      date_joined: today,
     });
     setShowModal(true);
   };
@@ -528,7 +496,8 @@ export default function AdminDashboard({ currentUser = null }) {
 
     let currentTeacherId = '';
     if (obj.teacher) {
-      currentTeacherId = typeof obj.teacher === 'object' ? obj.teacher.id : obj.teacher;
+      currentTeacherId =
+        typeof obj.teacher === 'object' ? obj.teacher.id : obj.teacher;
     } else if (obj.teacher_id) {
       currentTeacherId = obj.teacher_id;
     }
@@ -634,7 +603,9 @@ export default function AdminDashboard({ currentUser = null }) {
             total.emails_sent += data.emails_sent || 0;
             total.skipped.push(...(data.skipped || []));
             total.invites.push(...(data.invites || []));
-            total.failed_email_deliveries.push(...(data.failed_email_deliveries || []));
+            total.failed_email_deliveries.push(
+              ...(data.failed_email_deliveries || [])
+            );
             if (data.email_error) total.email_error = data.email_error;
           } catch (err) {
             const reason =
@@ -661,7 +632,8 @@ export default function AdminDashboard({ currentUser = null }) {
         );
 
         setInviteMessage(
-          response.data.message || `Invitation successfully sent to ${inviteEmail}`
+          response.data.message ||
+            `Invitation successfully sent to ${inviteEmail}`
         );
         if (response.data.invite_link) {
           setInviteLink(response.data.invite_link);
@@ -692,7 +664,8 @@ export default function AdminDashboard({ currentUser = null }) {
     e.preventDefault();
     let endpoint = `${API_ORIGIN}/api/admin/teachers/`;
     if (userRoleType === 'student') endpoint = `${API_ORIGIN}/api/admin/students/`;
-    if (userRoleType === 'classroom') endpoint = `${API_ORIGIN}/api/admin/classrooms/`;
+    if (userRoleType === 'classroom')
+      endpoint = `${API_ORIGIN}/api/admin/classrooms/`;
 
     try {
       if (modalMode === 'create') {
@@ -848,7 +821,9 @@ export default function AdminDashboard({ currentUser = null }) {
               review before login
             </p>
             <p className="text-[11px] text-amber-800 mt-0.5">
-              {pendingApprovals.map((u) => `${u.email || u.username} (${u.role})`).join(', ')}
+              {pendingApprovals
+                .map((u) => `${u.email || u.username} (${u.role})`)
+                .join(', ')}
             </p>
           </div>
           <div className="flex flex-wrap gap-2 shrink-0">
@@ -881,7 +856,11 @@ export default function AdminDashboard({ currentUser = null }) {
             {[
               { label: 'Teachers', value: teachers.length, to: '/dashboard/admin/teachers' },
               { label: 'Students', value: students.length, to: '/dashboard/admin/students' },
-              { label: 'Classrooms', value: classrooms.length, to: '/dashboard/admin/classrooms' },
+              {
+                label: 'Classrooms',
+                value: classrooms.length,
+                to: '/dashboard/admin/classrooms',
+              },
               {
                 label: 'Workers',
                 value: Array.isArray(workers) ? workers.length : 0,
@@ -934,13 +913,22 @@ export default function AdminDashboard({ currentUser = null }) {
         <div className="w-full space-y-8">
           <div className="space-y-6">
             <div className="flex flex-wrap justify-between items-center gap-3 w-full">
-              <h2 className="text-base sm:text-lg font-extrabold text-[#10002b]">Manage Teachers</h2>
-              <button type="button" onClick={() => openCreateModal('teacher')} className={addBtnClass}>
+              <h2 className="text-base sm:text-lg font-extrabold text-[#10002b]">
+                Manage Teachers
+              </h2>
+              <button
+                type="button"
+                onClick={() => openCreateModal('teacher')}
+                className={addBtnClass}
+              >
                 Add New Teacher
               </button>
             </div>
 
-            <div className={tableWrapperClass} style={{ backgroundColor: 'var(--sa-surface)' }}>
+            <div
+              className={tableWrapperClass}
+              style={{ backgroundColor: 'var(--sa-surface)' }}
+            >
               <table className="sa-table w-full text-left text-xs min-w-[980px]">
                 <thead>
                   <tr>
@@ -956,7 +944,10 @@ export default function AdminDashboard({ currentUser = null }) {
                 <tbody className="divide-y divide-[#c77dff]/40">
                   {teachers.length === 0 ? (
                     <tr>
-                      <td colSpan="7" className="p-6 text-center text-[#10002b]/70 bg-white">
+                      <td
+                        colSpan="7"
+                        className="p-6 text-center text-[#10002b]/70 bg-white"
+                      >
                         No teachers registered yet.
                       </td>
                     </tr>
@@ -964,10 +955,15 @@ export default function AdminDashboard({ currentUser = null }) {
                     teacherPager.pageItems.map((t) => {
                       const linkedAcc = getLinkedAccount(t);
                       const needsApproval =
-                        linkedAcc && linkedAcc.is_active && linkedAcc.is_admin_approved === false;
+                        linkedAcc &&
+                        linkedAcc.is_active &&
+                        linkedAcc.is_admin_approved === false;
 
                       return (
-                        <tr key={t.id} className="bg-white hover:bg-[#c77dff]/10 transition-colors">
+                        <tr
+                          key={t.id}
+                          className="bg-white hover:bg-[#c77dff]/10 transition-colors"
+                        >
                           <td className="p-4 font-mono font-bold text-[#10002b] whitespace-nowrap">
                             {t.tsc_number || t.id}
                           </td>
@@ -994,7 +990,9 @@ export default function AdminDashboard({ currentUser = null }) {
                             {needsApproval && (
                               <button
                                 type="button"
-                                onClick={() => handleApproveAccount(linkedAcc.id, getDisplayName(t))}
+                                onClick={() =>
+                                  handleApproveAccount(linkedAcc.id, getDisplayName(t))
+                                }
                                 className="py-1.5 px-3 text-xs bg-amber-500 text-white hover:bg-amber-600 rounded-xl font-bold transition-all cursor-pointer"
                               >
                                 Approve
@@ -1033,13 +1031,22 @@ export default function AdminDashboard({ currentUser = null }) {
       {activeTab === 'students' && (
         <div className="w-full space-y-6">
           <div className="flex flex-wrap justify-between items-center gap-3 w-full">
-            <h2 className="text-base sm:text-lg font-extrabold text-[#10002b]">Manage Students</h2>
-            <button type="button" onClick={() => openCreateModal('student')} className={addBtnClass}>
+            <h2 className="text-base sm:text-lg font-extrabold text-[#10002b]">
+              Manage Students
+            </h2>
+            <button
+              type="button"
+              onClick={() => openCreateModal('student')}
+              className={addBtnClass}
+            >
               Add New Student
             </button>
           </div>
 
-          <div className={tableWrapperClass} style={{ backgroundColor: 'var(--sa-surface)' }}>
+          <div
+            className={tableWrapperClass}
+            style={{ backgroundColor: 'var(--sa-surface)' }}
+          >
             <table className="sa-table w-full text-left text-xs min-w-[900px]">
               <thead>
                 <tr>
@@ -1056,7 +1063,10 @@ export default function AdminDashboard({ currentUser = null }) {
               <tbody className="divide-y divide-[#c77dff]/40">
                 {students.length === 0 ? (
                   <tr>
-                    <td colSpan="8" className="p-6 text-center text-[#10002b]/70 bg-white">
+                    <td
+                      colSpan="8"
+                      className="p-6 text-center text-[#10002b]/70 bg-white"
+                    >
                       No students registered yet.
                     </td>
                   </tr>
@@ -1067,17 +1077,24 @@ export default function AdminDashboard({ currentUser = null }) {
                       if (typeof s.classroom === 'object') {
                         assignedClass = s.classroom.name;
                       } else {
-                        const found = classrooms.find((c) => c.id === Number(s.classroom));
+                        const found = classrooms.find(
+                          (c) => c.id === Number(s.classroom)
+                        );
                         if (found) assignedClass = found.name;
                       }
                     }
 
                     const linkedAcc = getLinkedAccount(s);
                     const needsApproval =
-                      linkedAcc && linkedAcc.is_active && linkedAcc.is_admin_approved === false;
+                      linkedAcc &&
+                      linkedAcc.is_active &&
+                      linkedAcc.is_admin_approved === false;
 
                     return (
-                      <tr key={s.id} className="bg-white hover:bg-[#c77dff]/10 transition-colors">
+                      <tr
+                        key={s.id}
+                        className="bg-white hover:bg-[#c77dff]/10 transition-colors"
+                      >
                         <td className="p-4 font-mono font-bold text-[#10002b] whitespace-nowrap">
                           {s.admission_number || s.id}
                         </td>
@@ -1107,7 +1124,9 @@ export default function AdminDashboard({ currentUser = null }) {
                           {needsApproval && (
                             <button
                               type="button"
-                              onClick={() => handleApproveAccount(linkedAcc.id, getDisplayName(s))}
+                              onClick={() =>
+                                handleApproveAccount(linkedAcc.id, getDisplayName(s))
+                              }
                               className="py-1.5 px-3 text-xs bg-amber-500 text-white hover:bg-amber-600 rounded-xl font-bold transition-all cursor-pointer"
                             >
                               Approve
@@ -1152,12 +1171,19 @@ export default function AdminDashboard({ currentUser = null }) {
                 admission number or learner search.
               </p>
             </div>
-            <button type="button" onClick={() => openInviteModal('parent')} className={addBtnClass}>
+            <button
+              type="button"
+              onClick={() => openInviteModal('parent')}
+              className={addBtnClass}
+            >
               Invite Parent
             </button>
           </div>
 
-          <div className={`${cardClass} p-2 sm:p-4`} style={{ backgroundColor: 'var(--sa-surface)' }}>
+          <div
+            className={`${cardClass} p-2 sm:p-4`}
+            style={{ backgroundColor: 'var(--sa-surface)' }}
+          >
             <AdminParentLinks token={getAccessToken()} />
           </div>
         </div>
@@ -1167,7 +1193,9 @@ export default function AdminDashboard({ currentUser = null }) {
       {activeTab === 'classrooms' && (
         <div className="w-full space-y-6">
           <div className="flex flex-wrap justify-between items-center gap-3 w-full">
-            <h2 className="text-base sm:text-lg font-extrabold text-[#10002b]">Manage Classrooms</h2>
+            <h2 className="text-base sm:text-lg font-extrabold text-[#10002b]">
+              Manage Classrooms
+            </h2>
             <button
               type="button"
               onClick={() => openCreateModal('classroom')}
@@ -1177,7 +1205,10 @@ export default function AdminDashboard({ currentUser = null }) {
             </button>
           </div>
 
-          <div className={tableWrapperClass} style={{ backgroundColor: 'var(--sa-surface)' }}>
+          <div
+            className={tableWrapperClass}
+            style={{ backgroundColor: 'var(--sa-surface)' }}
+          >
             <table className="sa-table w-full text-left text-xs min-w-[520px]">
               <thead>
                 <tr>
@@ -1190,7 +1221,10 @@ export default function AdminDashboard({ currentUser = null }) {
               <tbody className="divide-y divide-[#c77dff]/40">
                 {classrooms.length === 0 ? (
                   <tr>
-                    <td colSpan="4" className="p-6 text-center text-[#10002b]/70 bg-white">
+                    <td
+                      colSpan="4"
+                      className="p-6 text-center text-[#10002b]/70 bg-white"
+                    >
                       No classrooms configured yet.
                     </td>
                   </tr>
@@ -1211,10 +1245,19 @@ export default function AdminDashboard({ currentUser = null }) {
                     }
 
                     return (
-                      <tr key={c.id} className="bg-white hover:bg-[#c77dff]/10 transition-colors">
-                        <td className="p-4 font-mono font-bold text-[#10002b]">{c.id}</td>
-                        <td className="p-4 font-bold text-[#10002b]">{c.name || c.class_name}</td>
-                        <td className="p-4 text-[#10002b]/80">{assignedTeacherName}</td>
+                      <tr
+                        key={c.id}
+                        className="bg-white hover:bg-[#c77dff]/10 transition-colors"
+                      >
+                        <td className="p-4 font-mono font-bold text-[#10002b]">
+                          {c.id}
+                        </td>
+                        <td className="p-4 font-bold text-[#10002b]">
+                          {c.name || c.class_name}
+                        </td>
+                        <td className="p-4 text-[#10002b]/80">
+                          {assignedTeacherName}
+                        </td>
                         <td className="p-4 text-right whitespace-nowrap space-x-2">
                           <button
                             type="button"
@@ -1288,7 +1331,8 @@ export default function AdminDashboard({ currentUser = null }) {
                 const now = new Date();
                 const currentTimeMinutes = now.getHours() * 60 + now.getMinutes();
                 const isPastFourThirtyPM =
-                  currentTimeMinutes >= 990 || now.toDateString() !== targetDate.toDateString();
+                  currentTimeMinutes >= FOUR_THIRTY_PM_MINUTES ||
+                  now.toDateString() !== targetDate.toDateString();
 
                 let clockInTime = 'No Record';
                 let clockOutTime = 'N/A';
@@ -1338,7 +1382,9 @@ export default function AdminDashboard({ currentUser = null }) {
                 evaluatedRows.push({
                   tscNum,
                   fullName,
-                  dayOfWeek: targetDate.toLocaleDateString('en-US', { weekday: 'long' }),
+                  dayOfWeek: targetDate.toLocaleDateString('en-US', {
+                    weekday: 'long',
+                  }),
                   clockInTime,
                   clockOutTime,
                   status,
@@ -1386,14 +1432,19 @@ export default function AdminDashboard({ currentUser = null }) {
                     </thead>
                     <tbody className="divide-y divide-[#c77dff]/30">
                       {evaluatedRows.map((row, idx) => (
-                        <tr key={idx} className="hover:bg-[#c77dff]/5 transition-colors">
+                        <tr
+                          key={idx}
+                          className="hover:bg-[#c77dff]/5 transition-colors"
+                        >
                           <td className="p-3.5 font-mono font-bold text-[#10002b] whitespace-nowrap">
                             {row.tscNum}
                           </td>
                           <td className="p-3.5 font-bold text-[#10002b] whitespace-nowrap">
                             {row.fullName}
                           </td>
-                          <td className="p-3.5 font-bold text-[#10002b]">{row.dayOfWeek}</td>
+                          <td className="p-3.5 font-bold text-[#10002b]">
+                            {row.dayOfWeek}
+                          </td>
                           <td className="p-3.5 font-mono text-emerald-800 font-semibold whitespace-nowrap">
                             {row.clockInTime}
                           </td>
@@ -1537,40 +1588,42 @@ export default function AdminDashboard({ currentUser = null }) {
                 {bulkResult && (
                   <div className="mt-2 p-2.5 bg-white rounded border border-emerald-300 text-left space-y-2 font-normal text-[#10002b]">
                     <p className="text-xs font-bold">
-                      Created: {bulkResult.created_count} | Emails Sent: {bulkResult.emails_sent}
+                      Created: {bulkResult.created_count} | Emails Sent:{' '}
+                      {bulkResult.emails_sent}
                     </p>
-                    {Array.isArray(bulkResult.invites) && bulkResult.invites.length > 0 && (
-                      <div className="text-[11px] bg-gray-50 p-2 rounded border border-emerald-300 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold">
-                            Activation links ({bulkResult.invites.length})
-                          </span>
-                          <button
-                            type="button"
-                            onClick={copyAllLinks}
-                            className="px-2.5 py-1 rounded-lg bg-[#10002b] text-white font-bold cursor-pointer"
-                          >
-                            Copy all
-                          </button>
+                    {Array.isArray(bulkResult.invites) &&
+                      bulkResult.invites.length > 0 && (
+                        <div className="text-[11px] bg-gray-50 p-2 rounded border border-emerald-300 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold">
+                              Activation links ({bulkResult.invites.length})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={copyAllLinks}
+                              className="px-2.5 py-1 rounded-lg bg-[#10002b] text-white font-bold cursor-pointer"
+                            >
+                              Copy all
+                            </button>
+                          </div>
+                          <ul className="space-y-1.5 max-h-48 overflow-y-auto">
+                            {bulkResult.invites.map((inv) => (
+                              <li key={inv.email} className="break-all">
+                                <span className="font-bold">{inv.email}</span>
+                                <br />
+                                <a
+                                  href={inv.invite_link}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-blue-600 underline font-normal"
+                                >
+                                  {inv.invite_link}
+                                </a>
+                              </li>
+                            ))}
+                          </ul>
                         </div>
-                        <ul className="space-y-1.5 max-h-48 overflow-y-auto">
-                          {bulkResult.invites.map((inv) => (
-                            <li key={inv.email} className="break-all">
-                              <span className="font-bold">{inv.email}</span>
-                              <br />
-                              <a
-                                href={inv.invite_link}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-blue-600 underline font-normal"
-                              >
-                                {inv.invite_link}
-                              </a>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
+                      )}
                   </div>
                 )}
               </div>
@@ -1609,7 +1662,9 @@ export default function AdminDashboard({ currentUser = null }) {
                     </label>
                   </div>
                   {pdfFileName && (
-                    <p className="text-[11px] text-[#5a189a] font-semibold">PDF: {pdfFileName}</p>
+                    <p className="text-[11px] text-[#5a189a] font-semibold">
+                      PDF: {pdfFileName}
+                    </p>
                   )}
                   <textarea
                     rows="4"
@@ -1622,7 +1677,9 @@ export default function AdminDashboard({ currentUser = null }) {
               )}
 
               <div>
-                <label className="block text-xs font-bold text-[#10002b] mb-1">Role</label>
+                <label className="block text-xs font-bold text-[#10002b] mb-1">
+                  Role
+                </label>
                 <select
                   value={inviteRole}
                   onChange={(e) => setInviteRole(e.target.value)}
@@ -1681,21 +1738,29 @@ export default function AdminDashboard({ currentUser = null }) {
               {userRoleType === 'classroom' ? (
                 <>
                   <div>
-                    <label className="block font-bold mb-1 text-[#10002b]">Classroom Name</label>
+                    <label className="block font-bold mb-1 text-[#10002b]">
+                      Classroom Name
+                    </label>
                     <input
                       type="text"
                       placeholder="e.g. Grade 8 Red"
                       value={formData.name}
-                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                      onChange={(e) =>
+                        setFormData({ ...formData, name: e.target.value })
+                      }
                       className={modalInput}
                       required
                     />
                   </div>
                   <div>
-                    <label className="block font-bold mb-1 text-[#10002b]">Assigned Teacher</label>
+                    <label className="block font-bold mb-1 text-[#10002b]">
+                      Assigned Teacher
+                    </label>
                     <select
                       value={formData.teacher}
-                      onChange={(e) => setFormData({ ...formData, teacher: e.target.value })}
+                      onChange={(e) =>
+                        setFormData({ ...formData, teacher: e.target.value })
+                      }
                       className={modalInput}
                     >
                       <option value="">Select Teacher...</option>
@@ -1712,24 +1777,32 @@ export default function AdminDashboard({ currentUser = null }) {
                   {renderNameFields()}
 
                   <div>
-                    <label className="block font-bold mb-1 text-[#10002b]">Email Address</label>
+                    <label className="block font-bold mb-1 text-[#10002b]">
+                      Email Address
+                    </label>
                     <input
                       type="email"
                       placeholder="Email Address"
                       value={formData.email}
-                      onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                      onChange={(e) =>
+                        setFormData({ ...formData, email: e.target.value })
+                      }
                       className={modalInput}
                       required
                     />
                   </div>
 
                   <div>
-                    <label className="block font-bold mb-1 text-[#10002b]">TSC Number</label>
+                    <label className="block font-bold mb-1 text-[#10002b]">
+                      TSC Number
+                    </label>
                     <input
                       type="text"
                       placeholder="TSC Number"
                       value={formData.tsc_number}
-                      onChange={(e) => setFormData({ ...formData, tsc_number: e.target.value })}
+                      onChange={(e) =>
+                        setFormData({ ...formData, tsc_number: e.target.value })
+                      }
                       className={`${modalInput} font-mono`}
                       required
                     />
@@ -1742,17 +1815,23 @@ export default function AdminDashboard({ currentUser = null }) {
                     <input
                       type="date"
                       value={formData.date_joined}
-                      onChange={(e) => setFormData({ ...formData, date_joined: e.target.value })}
+                      onChange={(e) =>
+                        setFormData({ ...formData, date_joined: e.target.value })
+                      }
                       className={modalInput}
                       required
                     />
                   </div>
 
                   <div>
-                    <label className="block font-bold mb-1 text-[#10002b]">Gender</label>
+                    <label className="block font-bold mb-1 text-[#10002b]">
+                      Gender
+                    </label>
                     <select
                       value={formData.gender}
-                      onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
+                      onChange={(e) =>
+                        setFormData({ ...formData, gender: e.target.value })
+                      }
                       className={modalInput}
                     >
                       <option value="Male">Male</option>
@@ -1766,13 +1845,18 @@ export default function AdminDashboard({ currentUser = null }) {
                   {renderNameFields()}
 
                   <div>
-                    <label className="block font-bold mb-1 text-[#10002b]">Admission Number</label>
+                    <label className="block font-bold mb-1 text-[#10002b]">
+                      Admission Number
+                    </label>
                     <input
                       type="text"
                       placeholder="e.g. ADM-2026-001"
                       value={formData.admission_number}
                       onChange={(e) =>
-                        setFormData({ ...formData, admission_number: e.target.value })
+                        setFormData({
+                          ...formData,
+                          admission_number: e.target.value,
+                        })
                       }
                       className={`${modalInput} font-mono`}
                       required
@@ -1780,11 +1864,15 @@ export default function AdminDashboard({ currentUser = null }) {
                   </div>
 
                   <div>
-                    <label className="block font-bold mb-1 text-[#10002b]">Date Admitted</label>
+                    <label className="block font-bold mb-1 text-[#10002b]">
+                      Date Admitted
+                    </label>
                     <input
                       type="date"
                       value={formData.date_admitted}
-                      onChange={(e) => setFormData({ ...formData, date_admitted: e.target.value })}
+                      onChange={(e) =>
+                        setFormData({ ...formData, date_admitted: e.target.value })
+                      }
                       className={modalInput}
                       required
                     />
@@ -1792,10 +1880,14 @@ export default function AdminDashboard({ currentUser = null }) {
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block font-bold mb-1 text-[#10002b]">Gender</label>
+                      <label className="block font-bold mb-1 text-[#10002b]">
+                        Gender
+                      </label>
                       <select
                         value={formData.gender}
-                        onChange={(e) => setFormData({ ...formData, gender: e.target.value })}
+                        onChange={(e) =>
+                          setFormData({ ...formData, gender: e.target.value })
+                        }
                         className={modalInput}
                       >
                         <option value="Male">Male</option>
@@ -1804,10 +1896,14 @@ export default function AdminDashboard({ currentUser = null }) {
                       </select>
                     </div>
                     <div>
-                      <label className="block font-bold mb-1 text-[#10002b]">Classroom</label>
+                      <label className="block font-bold mb-1 text-[#10002b]">
+                        Classroom
+                      </label>
                       <select
                         value={formData.classroom}
-                        onChange={(e) => setFormData({ ...formData, classroom: e.target.value })}
+                        onChange={(e) =>
+                          setFormData({ ...formData, classroom: e.target.value })
+                        }
                         className={modalInput}
                       >
                         <option value="">Unassigned</option>

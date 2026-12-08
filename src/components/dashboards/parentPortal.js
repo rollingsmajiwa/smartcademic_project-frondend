@@ -1,3 +1,9 @@
+import {
+  clearStoredTokens,
+  getAccessToken,
+  refreshAccessToken,
+} from "./authRefresh";
+
 // Same fallback as AdminDashboard.jsx so every page talks to the same backend.
 const API_BASE =
   import.meta.env.VITE_API_URL || "https://smartcademic-project.onrender.com";
@@ -6,6 +12,7 @@ function authHeaders(token) {
   const headers = { "Content-Type": "application/json" };
   const resolved =
     token ||
+    getAccessToken("") ||
     localStorage.getItem("access_token") ||
     localStorage.getItem("access");
   if (resolved) headers.Authorization = `Bearer ${resolved}`;
@@ -25,16 +32,34 @@ function extractMessage(data, status) {
   return `Request failed (${status})`;
 }
 
-async function parseResponse(res) {
+async function fetchWithRefresh(path, token, options = {}) {
+  const url = `${API_BASE}${path}`;
+  let res = await fetch(url, {
+    ...options,
+    headers: {
+      ...authHeaders(token),
+      ...(options.headers || {}),
+    },
+  });
+
+  if (res.status === 401) {
+    const nextToken = await refreshAccessToken();
+    if (nextToken) {
+      res = await fetch(url, {
+        ...options,
+        headers: {
+          ...authHeaders(nextToken),
+          ...(options.headers || {}),
+        },
+      });
+    }
+  }
+
   // 204 No Content (deletes) has no body, so this falls back to {}.
   const data = await res.json().catch(() => ({}));
 
-  // Expired or invalid login: clear the dead token and send the user to sign in
-  // instead of leaving every section blank.
   if (res.status === 401) {
-    ["access_token", "access", "refresh_token", "refresh"].forEach((k) =>
-      localStorage.removeItem(k)
-    );
+    clearStoredTokens();
     if (!window.location.pathname.startsWith("/signin")) {
       window.location.assign("/signin");
     }
@@ -48,29 +73,19 @@ async function parseResponse(res) {
 
 // NOTE: no `credentials: "include"`. We authenticate with a Bearer token,
 // and credentialed requests break CORS unless the server is configured for it.
-async function requestJson(path, token) {
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: "GET",
-    headers: authHeaders(token),
-  });
-  return parseResponse(res);
+function requestJson(path, token) {
+  return fetchWithRefresh(path, token, { method: "GET" });
 }
 
-async function mutateJson(path, token, body, method = "POST") {
-  const res = await fetch(`${API_BASE}${path}`, {
+function mutateJson(path, token, body, method = "POST") {
+  return fetchWithRefresh(path, token, {
     method,
-    headers: authHeaders(token),
     body: JSON.stringify(body),
   });
-  return parseResponse(res);
 }
 
-async function deleteJson(path, token) {
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: "DELETE",
-    headers: authHeaders(token),
-  });
-  return parseResponse(res);
+function deleteJson(path, token) {
+  return fetchWithRefresh(path, token, { method: "DELETE" });
 }
 
 function buildQuery(paramsObj = {}) {
