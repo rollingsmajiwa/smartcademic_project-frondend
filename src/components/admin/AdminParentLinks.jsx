@@ -5,6 +5,18 @@ import {
   updateParentChildren,
 } from "../dashboards/parentPortal";
 
+const INPUT_CLASS =
+  "w-full rounded-xl border border-[#c77dff]/60 bg-white px-3 py-2 text-sm text-[#10002b] placeholder:text-[#10002b]/40 focus:border-[#7b2cbf] focus:outline-none focus:ring-2 focus:ring-[#c77dff]/40";
+
+function resolveAuthToken(propToken) {
+  return (
+    propToken ||
+    localStorage.getItem("access_token") ||
+    localStorage.getItem("access") ||
+    ""
+  );
+}
+
 export default function AdminParentLinks({ token }) {
   const [parentQuery, setParentQuery] = useState("");
   const [parents, setParents] = useState([]);
@@ -20,29 +32,31 @@ export default function AdminParentLinks({ token }) {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  const inputClass =
-    "w-full rounded-xl border border-[#c77dff]/60 bg-white px-3 py-2 text-sm text-[#10002b] placeholder:text-[#10002b]/40 focus:border-[#7b2cbf] focus:outline-none focus:ring-2 focus:ring-[#c77dff]/40";
+  const activeToken = resolveAuthToken(token);
 
   // Load / filter parent profiles
   useEffect(() => {
+    if (!activeToken) return undefined;
+
     let active = true;
     const timer = setTimeout(() => {
       setLoadingParents(true);
-      fetchAdminParents(token, parentQuery)
+      setError("");
+      fetchAdminParents(activeToken, parentQuery)
         .then((data) => {
           if (!active) return;
-          const list = Array.isArray(data) ? data : data.results || [];
+          const list = Array.isArray(data) ? data : data?.results || [];
           setParents(list);
           if (list.length > 0) {
             setSelectedParentId((prev) =>
-              list.some((p) => p.id === prev) ? prev : list[0].id
+              list.some((p) => String(p.id) === String(prev)) ? prev : list[0].id
             );
           } else {
             setSelectedParentId(null);
           }
         })
         .catch((err) => {
-          if (active) setError(err.message || "Failed to load parent accounts.");
+          if (active) setError(err?.message || "Failed to load parent accounts.");
         })
         .finally(() => {
           if (active) setLoadingParents(false);
@@ -53,27 +67,30 @@ export default function AdminParentLinks({ token }) {
       active = false;
       clearTimeout(timer);
     };
-  }, [token, parentQuery]);
+  }, [activeToken, parentQuery]);
 
   // Search students by admission number / name / class
   useEffect(() => {
-    let active = true;
     const trimmed = studentQuery.trim();
     if (!trimmed) {
       setStudentResults([]);
-      return;
+      setLoadingStudents(false);
+      return undefined;
     }
+    if (!activeToken) return undefined;
 
+    let active = true;
     const timer = setTimeout(() => {
       setLoadingStudents(true);
-      searchAdminStudents(token, trimmed)
+      setError("");
+      searchAdminStudents(activeToken, trimmed)
         .then((data) => {
           if (!active) return;
-          const list = Array.isArray(data) ? data : data.results || [];
+          const list = Array.isArray(data) ? data : data?.results || [];
           setStudentResults(list);
         })
         .catch((err) => {
-          if (active) setError(err.message || "Student search failed.");
+          if (active) setError(err?.message || "Student search failed.");
         })
         .finally(() => {
           if (active) setLoadingStudents(false);
@@ -84,10 +101,10 @@ export default function AdminParentLinks({ token }) {
       active = false;
       clearTimeout(timer);
     };
-  }, [token, studentQuery]);
+  }, [activeToken, studentQuery]);
 
   const selectedParent =
-    parents.find((p) => p.id === Number(selectedParentId)) || null;
+    parents.find((p) => String(p.id) === String(selectedParentId)) || null;
 
   const syncUpdatedChildren = (parentId, updatedChildren) => {
     setParents((prev) =>
@@ -112,15 +129,15 @@ export default function AdminParentLinks({ token }) {
     setError("");
     setSuccess("");
     try {
-      const res = await updateParentChildren(token, selectedParent.id, {
+      const res = await updateParentChildren(activeToken, selectedParent.id, {
         action: "add",
         admission_numbers: codes,
       });
-      syncUpdatedChildren(selectedParent.id, res.children || []);
+      syncUpdatedChildren(selectedParent.id, res?.children || []);
       setAdmissionInput("");
       setSuccess(`Linked ${codes.join(", ")} to ${selectedParent.full_name}.`);
     } catch (err) {
-      setError(err.message || "Could not link admission number(s).");
+      setError(err?.message || "Could not link admission number(s).");
     } finally {
       setSaving(false);
     }
@@ -132,14 +149,14 @@ export default function AdminParentLinks({ token }) {
     setError("");
     setSuccess("");
     try {
-      const res = await updateParentChildren(token, selectedParent.id, {
+      const res = await updateParentChildren(activeToken, selectedParent.id, {
         action: "add",
         student_ids: [student.id],
       });
-      syncUpdatedChildren(selectedParent.id, res.children || []);
+      syncUpdatedChildren(selectedParent.id, res?.children || []);
       setSuccess(`Linked ${student.full_name} (${student.admission_number}).`);
     } catch (err) {
-      setError(err.message || "Could not link learner.");
+      setError(err?.message || "Could not link learner.");
     } finally {
       setSaving(false);
     }
@@ -151,14 +168,14 @@ export default function AdminParentLinks({ token }) {
     setError("");
     setSuccess("");
     try {
-      const res = await updateParentChildren(token, selectedParent.id, {
+      const res = await updateParentChildren(activeToken, selectedParent.id, {
         action: "remove",
         student_ids: [student.id],
       });
-      syncUpdatedChildren(selectedParent.id, res.children || []);
+      syncUpdatedChildren(selectedParent.id, res?.children || []);
       setSuccess(`Unlinked ${student.full_name} (${student.admission_number}).`);
     } catch (err) {
-      setError(err.message || "Could not unlink learner.");
+      setError(err?.message || "Could not unlink learner.");
     } finally {
       setSaving(false);
     }
@@ -199,7 +216,7 @@ export default function AdminParentLinks({ token }) {
               value={parentQuery}
               onChange={(e) => setParentQuery(e.target.value)}
               placeholder="Search name, username, phone, email, or adm..."
-              className={inputClass}
+              className={INPUT_CLASS}
             />
           </div>
 
@@ -214,7 +231,7 @@ export default function AdminParentLinks({ token }) {
           ) : (
             <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
               {parents.map((parent) => {
-                const isSelected = parent.id === selectedParent?.id;
+                const isSelected = String(parent.id) === String(selectedParent?.id);
                 return (
                   <button
                     key={parent.id}
@@ -224,7 +241,7 @@ export default function AdminParentLinks({ token }) {
                       setError("");
                       setSuccess("");
                     }}
-                    className={`w-full text-left p-3 rounded-xl border transition ${
+                    className={`w-full text-left p-3 rounded-xl border transition cursor-pointer ${
                       isSelected
                         ? "border-[#7b2cbf] bg-[#7b2cbf] text-white shadow-sm"
                         : "border-[#c77dff]/60 bg-white text-[#10002b] hover:bg-[#f3e8ff]"
@@ -333,7 +350,7 @@ export default function AdminParentLinks({ token }) {
                           type="button"
                           disabled={saving}
                           onClick={() => handleUnlinkStudent(child)}
-                          className="px-3 py-1.5 rounded-xl border border-red-300 bg-red-50 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                          className="px-3 py-1.5 rounded-xl border border-red-300 bg-red-50 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 cursor-pointer"
                         >
                           Unlink
                         </button>
@@ -357,12 +374,12 @@ export default function AdminParentLinks({ token }) {
                     value={admissionInput}
                     onChange={(e) => setAdmissionInput(e.target.value)}
                     placeholder="e.g. NGU/2026/001, NGU/2026/014"
-                    className={inputClass}
+                    className={INPUT_CLASS}
                   />
                   <button
                     type="submit"
                     disabled={saving || !admissionInput.trim()}
-                    className="px-4 py-2 rounded-xl bg-[#7b2cbf] text-xs font-bold text-white hover:bg-[#5a189a] disabled:opacity-50 whitespace-nowrap"
+                    className="px-4 py-2 rounded-xl bg-[#7b2cbf] text-xs font-bold text-white hover:bg-[#5a189a] disabled:opacity-50 whitespace-nowrap cursor-pointer"
                   >
                     {saving ? "Linking..." : "Link Learner"}
                   </button>
@@ -380,7 +397,7 @@ export default function AdminParentLinks({ token }) {
                     value={studentQuery}
                     onChange={(e) => setStudentQuery(e.target.value)}
                     placeholder="Type learner name, admission number, or class..."
-                    className={inputClass}
+                    className={INPUT_CLASS}
                   />
                 </div>
 
@@ -417,7 +434,7 @@ export default function AdminParentLinks({ token }) {
                             type="button"
                             disabled={saving || alreadyLinked}
                             onClick={() => handleLinkStudentId(student)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
                               alreadyLinked
                                 ? "border border-[#c77dff]/60 bg-[#faf5ff] text-[#5a189a]"
                                 : "bg-[#7b2cbf] text-white hover:bg-[#5a189a] disabled:opacity-50"
