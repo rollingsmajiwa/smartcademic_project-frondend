@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { jwtDecode } from "jwt-decode";
 import MainLayout from "./components/MainLayout";
@@ -16,15 +16,20 @@ import AdminDashboard from "./components/dashboards/AdminDashboard";
 import TeacherDashboard from "./components/dashboards/TeacherDashboard";
 import StudentDashboard from "./components/dashboards/StudentDashboard";
 import WorkersSection from "./components/dashboards/WorkersSection";
+import { getAccessToken } from "./authRefresh";
 
-function getStoredToken() {
-  return (
-    localStorage.getItem("access_token") ||
-    localStorage.getItem("access") ||
-    localStorage.getItem("worker_access_token") ||
-    ""
-  );
-}
+const ROLE_DASHBOARD_PATHS = {
+  admin: "/dashboard/admin/overview",
+  school_admin: "/dashboard/admin/overview",
+  principal: "/dashboard/admin/overview",
+  hr: "/dashboard/admin/overview",
+  bursar: "/dashboard/admin/overview",
+  superuser: "/dashboard/admin/overview",
+  teacher: "/dashboard/teacher/overview",
+  student: "/dashboard/student/overview",
+  parent: "/dashboard/parent/overview",
+  worker: "/dashboard/worker/workers",
+};
 
 function getStoredUser() {
   try {
@@ -41,8 +46,10 @@ function resolveStoredRole(token) {
     return String(savedRole).trim().toLowerCase();
   }
   const storedUser = getStoredUser();
-  if (storedUser?.role) {
-    return String(storedUser.role).trim().toLowerCase();
+  const userRole =
+    storedUser?.role || storedUser?.user_type || storedUser?.account_type;
+  if (userRole) {
+    return String(userRole).trim().toLowerCase();
   }
   if (!token) return "";
   try {
@@ -60,31 +67,43 @@ function resolveStoredRole(token) {
 }
 
 function DashboardRedirect() {
-  const token = getStoredToken();
-
+  const token = getAccessToken("");
   if (!token) {
     return <Navigate to="/signin" replace />;
   }
 
   const role = resolveStoredRole(token);
-  if (role === "worker") {
-    return <Navigate to="/dashboard/worker/workers" replace />;
-  }
-  if (role) {
-    return <Navigate to={`/dashboard/${role}/overview`} replace />;
+  const targetPath = ROLE_DASHBOARD_PATHS[role];
+  if (targetPath) {
+    return <Navigate to={targetPath} replace />;
   }
 
   return <Navigate to="/signin" replace />;
 }
 
 function AdminDashboardRouteView() {
-  const currentUser = getStoredUser();
+  const rawUser = localStorage.getItem("current_user");
+  const currentUser = useMemo(() => {
+    try {
+      return rawUser ? JSON.parse(rawUser) : null;
+    } catch {
+      return null;
+    }
+  }, [rawUser]);
+
   return <AdminDashboard currentUser={currentUser} />;
 }
 
 function WorkerPortalRouteView() {
-  const token = getStoredToken();
-  const currentUser = getStoredUser();
+  const token = getAccessToken("");
+  const rawUser = localStorage.getItem("current_user");
+  const currentUser = useMemo(() => {
+    try {
+      return rawUser ? JSON.parse(rawUser) : null;
+    } catch {
+      return null;
+    }
+  }, [rawUser]);
 
   return <WorkersSection currentUser={currentUser} role="worker" token={token} />;
 }
@@ -177,6 +196,9 @@ function App() {
           </ProtectedRoute>
         }
       />
+
+      {/* Fallback */}
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

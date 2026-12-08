@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Home,
@@ -70,13 +70,22 @@ const ROLE_MENUS = {
   ],
 };
 
+const ADMIN_ROLE_ALIASES = new Set([
+  'admin',
+  'school_admin',
+  'principal',
+  'hr',
+  'bursar',
+  'superuser',
+]);
+
 function normalizeRole(rawRole) {
   if (!rawRole) return '';
   const cleaned = String(rawRole).trim().toLowerCase();
-  if (cleaned === 'school_admin' || cleaned === 'principal' || cleaned === 'superuser') {
+  if (ADMIN_ROLE_ALIASES.has(cleaned)) {
     return 'admin';
   }
-  return ROLE_MENUS[cleaned] ? cleaned : cleaned;
+  return ROLE_MENUS[cleaned] ? cleaned : '';
 }
 
 export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, onLogout }) {
@@ -101,21 +110,20 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
   // Keep the active tab in sync with the URL, and redirect bare /dashboard/<role> to default tab.
   useEffect(() => {
     const pathSegments = location.pathname.split('/').filter(Boolean);
-    const currentSubRoute = pathSegments[2];
     const defaultTab = effectiveRole === 'worker' ? 'workers' : 'overview';
 
-    if (currentSubRoute) {
-      if (typeof setActiveTab === 'function') {
-        setActiveTab(currentSubRoute);
+    if (pathSegments[0] === 'dashboard' && pathSegments[1]) {
+      const currentSubRoute = pathSegments[2];
+      if (currentSubRoute) {
+        if (typeof setActiveTab === 'function') {
+          setActiveTab((prev) => (prev === currentSubRoute ? prev : currentSubRoute));
+        }
+      } else {
+        if (typeof setActiveTab === 'function') {
+          setActiveTab((prev) => (prev === defaultTab ? prev : defaultTab));
+        }
+        navigate(`/dashboard/${effectiveRole}/${defaultTab}`, { replace: true });
       }
-    } else if (
-      location.pathname === `/dashboard/${effectiveRole}` ||
-      location.pathname === `/dashboard/${effectiveRole}/`
-    ) {
-      if (typeof setActiveTab === 'function') {
-        setActiveTab(defaultTab);
-      }
-      navigate(`/dashboard/${effectiveRole}/${defaultTab}`, { replace: true });
     }
   }, [location.pathname, effectiveRole, navigate, setActiveTab]);
 
@@ -149,33 +157,44 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  const handleSignOut = () => {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('access');
-    localStorage.removeItem('refresh_token');
-    localStorage.removeItem('refresh');
-    localStorage.removeItem('worker_access_token');
-    localStorage.removeItem('worker_refresh_token');
-    localStorage.removeItem('user_role');
+  const handleSignOut = useCallback(() => {
+    setMobileOpen(false);
+    [
+      'access_token',
+      'access',
+      'refresh_token',
+      'refresh',
+      'worker_access_token',
+      'worker_refresh_token',
+      'user_role',
+      'current_user',
+    ].forEach((key) => localStorage.removeItem(key));
+
     if (typeof onLogout === 'function') {
       onLogout();
     }
-    navigate('/signin');
-  };
+    navigate('/signin', { replace: true });
+  }, [navigate, onLogout]);
+
+  const handleNavClick = useCallback(
+    (tabId) => {
+      setMobileOpen(false);
+      if (tabId === 'home') {
+        navigate('/');
+        return;
+      }
+      if (typeof setActiveTab === 'function') {
+        setActiveTab(tabId);
+      }
+      const targetPath = `/dashboard/${effectiveRole}/${tabId}`;
+      if (location.pathname !== targetPath) {
+        navigate(targetPath);
+      }
+    },
+    [effectiveRole, location.pathname, navigate, setActiveTab]
+  );
 
   const menuItems = ROLE_MENUS[effectiveRole] || ROLE_MENUS.admin;
-
-  const handleNavClick = (tabId) => {
-    setMobileOpen(false);
-    if (tabId === 'home') {
-      navigate('/');
-      return;
-    }
-    if (typeof setActiveTab === 'function') {
-      setActiveTab(tabId);
-    }
-    navigate(`/dashboard/${effectiveRole}/${tabId}`);
-  };
 
   return (
     <>
@@ -227,7 +246,7 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
           border-r border-[#c77dff]/30 shadow-xl font-sans
           transform transition-transform duration-200 ease-out
           ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}
-          lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:z-auto`}
+          lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:max-w-none lg:shrink-0 lg:translate-x-0 lg:z-20`}
         style={{ backgroundColor: '#10002b', color: '#ffffff' }}
       >
         <div className="space-y-4">
@@ -267,7 +286,9 @@ export default function Sidebar({ userRole, baseRole, activeTab, setActiveTab, o
               // The parent "Report Card" item lives at both /overview and /report-card.
               const isActive =
                 activeTab === tab.id ||
-                (effectiveRole === 'parent' && tab.id === 'overview' && activeTab === 'report-card');
+                (effectiveRole === 'parent' &&
+                  tab.id === 'overview' &&
+                  activeTab === 'report-card');
               return (
                 <button
                   key={tab.id}

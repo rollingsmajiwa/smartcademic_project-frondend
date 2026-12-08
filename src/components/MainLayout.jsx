@@ -39,11 +39,10 @@ function MainLayout({ userRole, children }) {
         ? parts[dashboardIndex + 2]
         : null;
 
-    if (subTab) {
-      setActiveTab(subTab);
-    } else {
-      setActiveTab(normalizedRole === "worker" ? "workers" : "overview");
-    }
+    const nextTab =
+      subTab || (normalizedRole === "worker" ? "workers" : "overview");
+
+    setActiveTab((prev) => (prev === nextTab ? prev : nextTab));
   }, [location.pathname, normalizedRole]);
 
   if (normalizedRole && SIDEBAR_ROLES.has(normalizedRole)) {
@@ -73,9 +72,7 @@ function MainLayout({ userRole, children }) {
           activeTab={activeTab}
           setActiveTab={setActiveTab}
         />
-        <div className="flex-1 min-w-0">
-          {content}
-        </div>
+        <div className="flex-1 min-w-0">{content}</div>
       </div>
     );
   }

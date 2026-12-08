@@ -1,6 +1,26 @@
-import React from 'react';
-import { Navigate } from 'react-router-dom';
-import { jwtDecode } from 'jwt-decode';
+import React, { useEffect, useState } from "react";
+import { Navigate, useLocation } from "react-router-dom";
+import { jwtDecode } from "jwt-decode";
+import {
+  clearStoredTokens,
+  getAccessToken,
+  getRefreshToken,
+  refreshAccessToken,
+} from "../authRefresh";
+
+const ADMIN_ROLE_ALIASES = new Set([
+  "admin",
+  "school_admin",
+  "principal",
+  "hr",
+  "bursar",
+  "superuser",
+]);
+
+function normalizeRole(role) {
+  const clean = String(role || "").trim().toLowerCase();
+  return ADMIN_ROLE_ALIASES.has(clean) ? "admin" : clean;
+}
 
 function resolveUserRole(decoded) {
   const tokenRole =
@@ -10,73 +30,122 @@ function resolveUserRole(decoded) {
     decoded?.groups?.[0];
 
   if (tokenRole) {
-    return String(tokenRole).trim().toLowerCase();
+    return normalizeRole(tokenRole);
   }
 
-  const savedRole = localStorage.getItem('user_role');
+  const savedRole = localStorage.getItem("user_role");
   if (savedRole) {
-    return String(savedRole).trim().toLowerCase();
+    return normalizeRole(savedRole);
   }
 
   try {
-    const rawUser = localStorage.getItem('current_user');
+    const rawUser = localStorage.getItem("current_user");
     if (rawUser) {
       const parsed = JSON.parse(rawUser);
+      if (parsed?.is_staff || parsed?.is_superuser) return "admin";
       const uRole = parsed?.role || parsed?.user_type || parsed?.account_type;
-      if (uRole) return String(uRole).trim().toLowerCase();
+      if (uRole) return normalizeRole(uRole);
     }
   } catch {
     // Ignore malformed JSON in localStorage
   }
 
-  return '';
+  return "";
 }
 
 function isTokenExpired(decoded) {
-  if (!decoded || typeof decoded.exp !== 'number') {
+  if (!decoded || typeof decoded.exp !== "number") {
     return false;
   }
   const nowInSeconds = Math.floor(Date.now() / 1000);
   return decoded.exp <= nowInSeconds;
 }
 
-function clearAuthStorage() {
-  localStorage.removeItem('access_token');
-  localStorage.removeItem('access');
-  localStorage.removeItem('refresh_token');
-  localStorage.removeItem('refresh');
-  localStorage.removeItem('worker_access_token');
-  localStorage.removeItem('user_role');
-  localStorage.removeItem('current_user');
-}
-
 export default function ProtectedRoute({ children, allowedRoles }) {
-  const token =
-    localStorage.getItem('access_token') ||
-    localStorage.getItem('access') ||
-    localStorage.getItem('worker_access_token');
+  const location = useLocation();
+  const initialToken = getAccessToken("");
+  const [activeToken, setActiveToken] = useState(initialToken);
+  const [checkingRefresh, setCheckingRefresh] = useState(() => {
+    if (!initialToken) return false;
+    try {
+      const decoded = jwtDecode(initialToken);
+      return isTokenExpired(decoded) && Boolean(getRefreshToken());
+    } catch {
+      return false;
+    }
+  });
 
-  if (!token) {
-    return <Navigate to="/signin" replace />;
+  useEffect(() => {
+    let cancelled = false;
+    const current = getAccessToken("");
+
+    if (!current) {
+      setActiveToken("");
+      setCheckingRefresh(false);
+      return;
+    }
+
+    try {
+      const decoded = jwtDecode(current);
+      if (!isTokenExpired(decoded)) {
+        setActiveToken(current);
+        setCheckingRefresh(false);
+        return;
+      }
+
+      if (!getRefreshToken()) {
+        clearStoredTokens();
+        setActiveToken("");
+        setCheckingRefresh(false);
+        return;
+      }
+
+      setCheckingRefresh(true);
+      refreshAccessToken().then((refreshed) => {
+        if (cancelled) return;
+        if (refreshed) {
+          setActiveToken(refreshed);
+        } else {
+          clearStoredTokens();
+          setActiveToken("");
+        }
+        setCheckingRefresh(false);
+      });
+    } catch {
+      clearStoredTokens();
+      setActiveToken("");
+      setCheckingRefresh(false);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [location.pathname]);
+
+  if (checkingRefresh) {
+    return (
+      <div className="min-h-[40vh] flex items-center justify-center p-6 text-sm font-semibold text-[#5a189a]">
+        Refreshing session...
+      </div>
+    );
+  }
+
+  if (!activeToken) {
+    return <Navigate to="/signin" state={{ from: location }} replace />;
   }
 
   try {
-    const decoded = jwtDecode(token);
-    if (isTokenExpired(decoded)) {
-      clearAuthStorage();
-      return <Navigate to="/signin" replace />;
-    }
-
+    const decoded = jwtDecode(activeToken);
     const userRole = resolveUserRole(decoded);
 
     if (allowedRoles && allowedRoles.length > 0) {
-      const normalizedAllowed = allowedRoles.map((r) => String(r).trim().toLowerCase());
+      const normalizedAllowed = allowedRoles.map((r) => normalizeRole(r));
       if (!normalizedAllowed.includes(userRole)) {
-        if (userRole === 'worker') {
+        if (userRole === "worker") {
           return <Navigate to="/dashboard/worker/workers" replace />;
         }
         if (userRole) {
-          return <Navigate to={`/dashboard/${userRole}`} replace />;
+          return <Navigate to={`/dashboard/${userRole}/overview`} replace />;
         }
         return <Navigate to="/signin" replace />;
       }
@@ -84,7 +153,7 @@ export default function ProtectedRoute({ children, allowedRoles }) {
 
     return children;
   } catch {
-    clearAuthStorage();
+    clearStoredTokens();
     return <Navigate to="/signin" replace />;
   }
 }
