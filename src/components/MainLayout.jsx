@@ -49,6 +49,7 @@ function MainLayout({ userRole, children }) {
     const content = children
       ? React.isValidElement(children)
         ? React.cloneElement(children, {
+            key: location.pathname,
             activeTab,
             setActiveTab,
             userRole: normalizedRole,

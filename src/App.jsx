@@ -16,7 +16,7 @@ import AdminDashboard from "./components/dashboards/AdminDashboard";
 import TeacherDashboard from "./components/dashboards/TeacherDashboard";
 import StudentDashboard from "./components/dashboards/StudentDashboard";
 import WorkersSection from "./components/dashboards/WorkersSection";
-import { getAccessToken } from "./authRefresh";
+import { getAccessToken } from "./components/dashboards/authRefresh";
 
 const ROLE_DASHBOARD_PATHS = {
   admin: "/dashboard/admin/overview",
@@ -82,29 +82,13 @@ function DashboardRedirect() {
 }
 
 function AdminDashboardRouteView() {
-  const rawUser = localStorage.getItem("current_user");
-  const currentUser = useMemo(() => {
-    try {
-      return rawUser ? JSON.parse(rawUser) : null;
-    } catch {
-      return null;
-    }
-  }, [rawUser]);
-
+  const currentUser = useMemo(() => getStoredUser(), []);
   return <AdminDashboard currentUser={currentUser} />;
 }
 
 function WorkerPortalRouteView() {
   const token = getAccessToken("");
-  const rawUser = localStorage.getItem("current_user");
-  const currentUser = useMemo(() => {
-    try {
-      return rawUser ? JSON.parse(rawUser) : null;
-    } catch {
-      return null;
-    }
-  }, [rawUser]);
-
+  const currentUser = useMemo(() => getStoredUser(), []);
   return <WorkersSection currentUser={currentUser} role="worker" token={token} />;
 }
 
@@ -149,7 +133,7 @@ function App() {
         }
       />
 
-      {/* Admin Dashboard (includes /dashboard/admin/workers for workers & payroll) */}
+      {/* Admin Dashboard */}
       <Route
         path="/dashboard/admin/*"
         element={
@@ -161,7 +145,7 @@ function App() {
         }
       />
 
-      {/* Teacher Dashboard (includes BoM teachers using standard teacher login & flow) */}
+      {/* Teacher Dashboard */}
       <Route
         path="/dashboard/teacher/*"
         element={
@@ -185,7 +169,7 @@ function App() {
         }
       />
 
-      {/* Worker Portal Route (cooks, groundsmen, watchmen, cleaners, drivers, support staff) */}
+      {/* Worker Portal Route */}
       <Route
         path="/dashboard/worker/*"
         element={
