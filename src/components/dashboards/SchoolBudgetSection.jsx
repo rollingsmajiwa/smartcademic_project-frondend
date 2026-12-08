@@ -278,6 +278,7 @@ export default function SchoolBudgetSection({
     });
   }, [expenses, categoryFilter, search]);
 
+  const resourcePager = usePagination(allocations, 6);
   const pager = usePagination(filteredExpenses, 8);
 
   const computedAllocTotal = useMemo(() => {
@@ -479,6 +480,7 @@ export default function SchoolBudgetSection({
       if (!mountedRef.current) return;
       setAllocModalOpen(false);
       setAllocForm(EMPTY_ALLOC_FORM);
+      resourcePager.setPage(1);
       setNotice("Added budgeted resource line.");
       await fetchBudgetOverview();
     } catch (err) {
@@ -588,7 +590,11 @@ export default function SchoolBudgetSection({
         <div className="flex flex-wrap items-center gap-2.5">
           <select
             value={selectedYear}
-            onChange={(e) => setSelectedYear(e.target.value)}
+            onChange={(e) => {
+              setSelectedYear(e.target.value);
+              resourcePager.setPage(1);
+              pager.setPage(1);
+            }}
             aria-label="Filter budget by year"
             className={CONTROL_CLASS}
           >
@@ -602,7 +608,11 @@ export default function SchoolBudgetSection({
 
           <select
             value={selectedTerm}
-            onChange={(e) => setSelectedTerm(e.target.value)}
+            onChange={(e) => {
+              setSelectedTerm(e.target.value);
+              resourcePager.setPage(1);
+              pager.setPage(1);
+            }}
             aria-label="Filter budget by term"
             className={CONTROL_CLASS}
           >
@@ -853,57 +863,60 @@ export default function SchoolBudgetSection({
             No budgeted resources added yet. Click &ldquo;+ Budget Resource&rdquo; to add items.
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-[#c77dff]/40">
-            <table className="w-full text-left text-xs min-w-[820px]">
-              <thead className="bg-[#10002b] text-white uppercase tracking-wider text-[10px]">
-                <tr>
-                  <th className="p-3">Category</th>
-                  <th className="p-3">Resource / Bill</th>
-                  <th className="p-3">Budgeted Qty</th>
-                  <th className="p-3">Unit Price</th>
-                  <th className="p-3">Budget Total</th>
-                  <th className="p-3">Used Qty</th>
-                  <th className="p-3">Used Amount</th>
-                  <th className="p-3">Remaining</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#c77dff]/30">
-                {allocations.map((alloc) => {
-                  const unit = alloc.unit_label || "units";
-                  const remAmt = Number(alloc.remaining_amount ?? 0);
-                  return (
-                    <tr key={alloc.id} className="hover:bg-[#faf5ff]/70">
-                      <td className="p-3 whitespace-nowrap">
-                        {alloc.category_display || alloc.category}
-                      </td>
-                      <td className="p-3 font-bold">{alloc.title}</td>
-                      <td className="p-3 font-mono whitespace-nowrap">
-                        {formatQty(alloc.budgeted_quantity, unit)}
-                      </td>
-                      <td className="p-3 font-mono whitespace-nowrap">
-                        KES {formatKes(alloc.unit_price)} / {unit}
-                      </td>
-                      <td className="p-3 font-bold whitespace-nowrap">
-                        KES {formatKes(alloc.allocated_amount)}
-                      </td>
-                      <td className="p-3 font-mono whitespace-nowrap">
-                        {formatQty(alloc.spent_quantity, unit)}
-                      </td>
-                      <td className="p-3 font-bold text-red-700 whitespace-nowrap">
-                        KES {formatKes(alloc.spent_amount)}
-                      </td>
-                      <td
-                        className={`p-3 font-bold whitespace-nowrap ${
-                          remAmt < 0 ? "text-red-700" : "text-emerald-700"
-                        }`}
-                      >
-                        KES {formatKes(remAmt)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="space-y-3">
+            <div className="overflow-x-auto rounded-xl border border-[#c77dff]/40">
+              <table className="w-full text-left text-xs min-w-[820px]">
+                <thead className="bg-[#10002b] text-white uppercase tracking-wider text-[10px]">
+                  <tr>
+                    <th className="p-3">Category</th>
+                    <th className="p-3">Resource / Bill</th>
+                    <th className="p-3">Budgeted Qty</th>
+                    <th className="p-3">Unit Price</th>
+                    <th className="p-3">Budget Total</th>
+                    <th className="p-3">Used Qty</th>
+                    <th className="p-3">Used Amount</th>
+                    <th className="p-3">Remaining</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#c77dff]/30">
+                  {resourcePager.pageItems.map((alloc) => {
+                    const unit = alloc.unit_label || "units";
+                    const remAmt = Number(alloc.remaining_amount ?? 0);
+                    return (
+                      <tr key={alloc.id} className="hover:bg-[#faf5ff]/70">
+                        <td className="p-3 whitespace-nowrap">
+                          {alloc.category_display || alloc.category}
+                        </td>
+                        <td className="p-3 font-bold">{alloc.title}</td>
+                        <td className="p-3 font-mono whitespace-nowrap">
+                          {formatQty(alloc.budgeted_quantity, unit)}
+                        </td>
+                        <td className="p-3 font-mono whitespace-nowrap">
+                          KES {formatKes(alloc.unit_price)} / {unit}
+                        </td>
+                        <td className="p-3 font-bold whitespace-nowrap">
+                          KES {formatKes(alloc.allocated_amount)}
+                        </td>
+                        <td className="p-3 font-mono whitespace-nowrap">
+                          {formatQty(alloc.spent_quantity, unit)}
+                        </td>
+                        <td className="p-3 font-bold text-red-700 whitespace-nowrap">
+                          KES {formatKes(alloc.spent_amount)}
+                        </td>
+                        <td
+                          className={`p-3 font-bold whitespace-nowrap ${
+                            remAmt < 0 ? "text-red-700" : "text-emerald-700"
+                          }`}
+                        >
+                          KES {formatKes(remAmt)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <Pagination pager={resourcePager} unit="Resources" />
           </div>
         )}
       </section>
