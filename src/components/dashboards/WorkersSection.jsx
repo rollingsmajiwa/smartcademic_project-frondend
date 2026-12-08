@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { jwtDecode } from "jwt-decode";
 import Pagination, { usePagination } from "./Pagination";
+import {
+  getAccessToken as getSharedAccessToken,
+  refreshAccessToken as refreshSharedAccessToken,
+} from "../authRefresh";
 
 const API_ORIGIN =
   import.meta.env.VITE_API_URL || "https://smartcademic-project.onrender.com";
-
-const REFRESH_URL =
-  import.meta.env.VITE_TOKEN_REFRESH_URL ||
-  `${API_ORIGIN}/api/accounts/token/refresh/`;
 
 const WORKER_CATEGORIES = [
   "Cook",
@@ -76,11 +77,20 @@ const EMPTY_OVERRIDE_FORM = {
 };
 
 const CONTROL_CLASS =
-  "rounded-xl border border-[#c77dff]/60 bg-white px-3 py-2 text-sm font-medium text-[#10002b] focus:border-[#7b2cbf] focus:outline-none focus:ring-2 focus:ring-[#c77dff]/40";
+  "rounded-xl border border-[#c77dff]/60 bg-white px-3 py-1.5 text-sm font-medium text-[#10002b] focus:border-[#7b2cbf] focus:outline-none focus:ring-2 focus:ring-[#c77dff]/40";
 
-let activeRefreshPromise = null;
+function getStoredToken(propToken) {
+  return (
+    propToken ||
+    (typeof getSharedAccessToken === "function" ? getSharedAccessToken("") : "") ||
+    localStorage.getItem("worker_access_token") ||
+    localStorage.getItem("access_token") ||
+    localStorage.getItem("access") ||
+    ""
+  );
+}
 
-function resolveRole(propRole, currentUser) {
+function resolveRole(propRole, currentUser, pathname = "") {
   if (propRole) return String(propRole).trim().toLowerCase();
   if (currentUser?.is_staff || currentUser?.is_superuser) return "admin";
 
@@ -91,8 +101,10 @@ function resolveRole(propRole, currentUser) {
   const storedRole = localStorage.getItem("user_role");
   if (storedRole) return String(storedRole).trim().toLowerCase();
 
-  const token =
-    localStorage.getItem("access_token") || localStorage.getItem("access");
+  if (pathname.includes("/dashboard/admin")) return "admin";
+  if (pathname.includes("/dashboard/worker")) return "worker";
+
+  const token = getStoredToken("");
   if (token) {
     try {
       const decoded = jwtDecode(token);
@@ -107,71 +119,6 @@ function resolveRole(propRole, currentUser) {
     }
   }
   return "";
-}
-
-function getStoredToken(propToken) {
-  return (
-    propToken ||
-    localStorage.getItem("access_token") ||
-    localStorage.getItem("access") ||
-    localStorage.getItem("worker_access_token") ||
-    ""
-  );
-}
-
-function getStoredRefreshToken() {
-  return (
-    localStorage.getItem("refresh_token") ||
-    localStorage.getItem("refresh") ||
-    localStorage.getItem("worker_refresh_token") ||
-    ""
-  );
-}
-
-function saveRefreshedAccessToken(newAccess) {
-  if (!newAccess) return;
-  if (localStorage.getItem("access_token") !== null) {
-    localStorage.setItem("access_token", newAccess);
-  }
-  if (localStorage.getItem("access") !== null) {
-    localStorage.setItem("access", newAccess);
-  }
-  if (!localStorage.getItem("access_token") && !localStorage.getItem("access")) {
-    localStorage.setItem("access_token", newAccess);
-  }
-  if (localStorage.getItem("worker_access_token") !== null) {
-    localStorage.setItem("worker_access_token", newAccess);
-  }
-}
-
-async function refreshAccessToken() {
-  const refresh = getStoredRefreshToken();
-  if (!refresh) return "";
-
-  if (!activeRefreshPromise) {
-    activeRefreshPromise = (async () => {
-      try {
-        const res = await fetch(REFRESH_URL, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refresh }),
-        });
-        if (!res.ok) return "";
-        const data = await res.json().catch(() => ({}));
-        const nextAccess = data.access || data.access_token || data.token || "";
-        if (nextAccess) {
-          saveRefreshedAccessToken(nextAccess);
-        }
-        return nextAccess;
-      } catch {
-        return "";
-      } finally {
-        activeRefreshPromise = null;
-      }
-    })();
-  }
-
-  return activeRefreshPromise;
 }
 
 function formatKes(value) {
@@ -202,7 +149,9 @@ function isoToLocalTimeInput(isoStr) {
 function getCurrentPositionAsync(options = {}) {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
-      reject(new Error("Geolocation is not supported on this device or browser."));
+      reject(
+        new Error("Geolocation is not supported on this device or browser.")
+      );
       return;
     }
     navigator.geolocation.getCurrentPosition(resolve, reject, {
@@ -245,8 +194,8 @@ async function apiRequest(
     signal,
   });
 
-  if (res.status === 401 && !_retried) {
-    const freshToken = await refreshAccessToken();
+  if (res.status === 401 && !_retried && typeof refreshSharedAccessToken === "function") {
+    const freshToken = await refreshSharedAccessToken();
     if (freshToken && freshToken !== activeToken) {
       return apiRequest(url, {
         method,
@@ -525,28 +474,44 @@ function AdminAttendancePanel({
       {summary && (
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
           <div className="p-3 rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]">
-            <p className="text-[11px] font-bold uppercase text-[#5a189a]">Total Logs</p>
-            <p className="text-lg font-bold text-[#10002b] mt-0.5">{summary.total_logs}</p>
+            <p className="text-[11px] font-bold uppercase text-[#5a189a]">
+              Total Logs
+            </p>
+            <p className="text-lg font-bold text-[#10002b] mt-0.5">
+              {summary.total_logs}
+            </p>
           </div>
           <div className="p-3 rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]">
-            <p className="text-[11px] font-bold uppercase text-[#5a189a]">Checked In</p>
+            <p className="text-[11px] font-bold uppercase text-[#5a189a]">
+              Checked In
+            </p>
             <p className="text-lg font-bold text-emerald-700 mt-0.5">
               {summary.checked_in}
             </p>
           </div>
           <div className="p-3 rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]">
-            <p className="text-[11px] font-bold uppercase text-[#5a189a]">On Duty</p>
+            <p className="text-[11px] font-bold uppercase text-[#5a189a]">
+              On Duty
+            </p>
             <p className="text-lg font-bold text-amber-700 mt-0.5">
               {summary.still_on_duty}
             </p>
           </div>
           <div className="p-3 rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]">
-            <p className="text-[11px] font-bold uppercase text-[#5a189a]">Verified</p>
-            <p className="text-lg font-bold text-emerald-700 mt-0.5">{summary.verified}</p>
+            <p className="text-[11px] font-bold uppercase text-[#5a189a]">
+              Verified
+            </p>
+            <p className="text-lg font-bold text-emerald-700 mt-0.5">
+              {summary.verified}
+            </p>
           </div>
           <div className="p-3 rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]">
-            <p className="text-[11px] font-bold uppercase text-[#5a189a]">Flagged</p>
-            <p className="text-lg font-bold text-red-700 mt-0.5">{summary.flagged}</p>
+            <p className="text-[11px] font-bold uppercase text-[#5a189a]">
+              Flagged
+            </p>
+            <p className="text-lg font-bold text-red-700 mt-0.5">
+              {summary.flagged}
+            </p>
           </div>
         </div>
       )}
@@ -563,7 +528,9 @@ function AdminAttendancePanel({
       )}
 
       {loading ? (
-        <p className="text-xs font-medium text-[#10002b]/75">Loading attendance logs...</p>
+        <p className="text-xs font-medium text-[#10002b]/75">
+          Loading attendance logs...
+        </p>
       ) : logs.length === 0 ? (
         <p className="text-xs font-medium text-[#10002b]/75">
           No attendance logs found for the selected filter.
@@ -587,15 +554,20 @@ function AdminAttendancePanel({
               <tbody>
                 {pager.pageItems.map((row) => {
                   const isFlagged = row.verification_status === "OUT_OF_BOUNDS";
-                  const isOverride = row.verification_status === "MANUAL_OVERRIDE";
+                  const isOverride =
+                    row.verification_status === "MANUAL_OVERRIDE";
                   return (
                     <tr
                       key={row.id}
                       className="border-b border-[#c77dff]/20 last:border-b-0 hover:bg-[#faf5ff]/60"
                     >
-                      <td className="p-3 font-semibold whitespace-nowrap">{row.work_date}</td>
+                      <td className="p-3 font-semibold whitespace-nowrap">
+                        {row.work_date}
+                      </td>
                       <td className="p-3">
-                        <div className="font-semibold">{row.worker_name || "-"}</div>
+                        <div className="font-semibold">
+                          {row.worker_name || "-"}
+                        </div>
                         <div className="text-[11px] text-[#10002b]/65">
                           {row.staff_no || ""}
                         </div>
@@ -649,14 +621,15 @@ function AdminAttendancePanel({
           aria-modal="true"
           aria-label="Record or override worker attendance"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[#c77dff] bg-white p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-[#c77dff]/30 pb-3">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-[#c77dff] bg-white p-4 sm:p-5 space-y-3 shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#c77dff]/30 pb-2.5">
               <div>
                 <h4 className="text-base font-bold text-[#10002b]">
                   Record / Override Attendance
                 </h4>
                 <p className="text-xs text-[#10002b]/75">
-                  Set or correct a worker&apos;s daily check-in and check-out times
+                  Set or correct a worker&apos;s daily check-in and check-out
+                  times
                 </p>
               </div>
               <button
@@ -668,13 +641,16 @@ function AdminAttendancePanel({
               </button>
             </div>
 
-            <form onSubmit={handleSaveOverride} className="space-y-3">
+            <form onSubmit={handleSaveOverride} className="space-y-2.5">
               <div>
                 <label className="block text-xs font-bold mb-1">Worker *</label>
                 <select
                   value={overrideForm.worker_id}
                   onChange={(e) =>
-                    setOverrideForm((p) => ({ ...p, worker_id: e.target.value }))
+                    setOverrideForm((p) => ({
+                      ...p,
+                      worker_id: e.target.value,
+                    }))
                   }
                   className={`${CONTROL_CLASS} w-full`}
                   required
@@ -688,14 +664,19 @@ function AdminAttendancePanel({
                 </select>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs font-bold mb-1">Work Date *</label>
+                  <label className="block text-xs font-bold mb-1">
+                    Work Date *
+                  </label>
                   <input
                     type="date"
                     value={overrideForm.work_date}
                     onChange={(e) =>
-                      setOverrideForm((p) => ({ ...p, work_date: e.target.value }))
+                      setOverrideForm((p) => ({
+                        ...p,
+                        work_date: e.target.value,
+                      }))
                     }
                     className={`${CONTROL_CLASS} w-full`}
                     required
@@ -718,14 +699,18 @@ function AdminAttendancePanel({
                   >
                     <option value="MANUAL_OVERRIDE">Admin Override</option>
                     <option value="VERIFIED">Verified (Inside Geofence)</option>
-                    <option value="OUT_OF_BOUNDS">Flagged (Outside Geofence)</option>
+                    <option value="OUT_OF_BOUNDS">
+                      Flagged (Outside Geofence)
+                    </option>
                   </select>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs font-bold mb-1">Check-In Time</label>
+                  <label className="block text-xs font-bold mb-1">
+                    Check-In Time
+                  </label>
                   <input
                     type="time"
                     value={overrideForm.check_in_time}
@@ -740,7 +725,9 @@ function AdminAttendancePanel({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold mb-1">Check-Out Time</label>
+                  <label className="block text-xs font-bold mb-1">
+                    Check-Out Time
+                  </label>
                   <input
                     type="time"
                     value={overrideForm.check_out_time}
@@ -756,7 +743,9 @@ function AdminAttendancePanel({
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1">Admin Reason / Notes</label>
+                <label className="block text-xs font-bold mb-1">
+                  Admin Reason / Notes
+                </label>
                 <input
                   type="text"
                   value={overrideForm.notes}
@@ -769,10 +758,12 @@ function AdminAttendancePanel({
               </div>
 
               {overrideError && (
-                <p className="text-xs font-semibold text-red-700">{overrideError}</p>
+                <p className="text-xs font-semibold text-red-700">
+                  {overrideError}
+                </p>
               )}
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex justify-end gap-2 pt-1.5">
                 <button
                   type="button"
                   onClick={() => setOverrideOpen(false)}
@@ -852,12 +843,14 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
     try {
       const [workersRes, paymentsRes, geofenceRes] = await Promise.all([
         apiRequest(apiBase, { token, signal: controller.signal }),
-        apiRequest(`${apiBase}payments/`, { token, signal: controller.signal }).catch(
-          () => ({ payments: [] })
-        ),
-        apiRequest(`${apiBase}geofence/`, { token, signal: controller.signal }).catch(
-          () => ({ geofence: null })
-        ),
+        apiRequest(`${apiBase}payments/`, {
+          token,
+          signal: controller.signal,
+        }).catch(() => ({ payments: [] })),
+        apiRequest(`${apiBase}geofence/`, {
+          token,
+          signal: controller.signal,
+        }).catch(() => ({ geofence: null })),
       ]);
 
       if (!mountedRef.current || controller.signal.aborted) return;
@@ -866,7 +859,9 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
         ? workersRes
         : workersRes.workers || workersRes.results || [];
       setWorkers(list);
-      setPayments(Array.isArray(paymentsRes.payments) ? paymentsRes.payments : []);
+      setPayments(
+        Array.isArray(paymentsRes.payments) ? paymentsRes.payments : []
+      );
       setGeofence(geofenceRes?.geofence || null);
     } catch (err) {
       if (err?.name === "AbortError" || !mountedRef.current) return;
@@ -1228,9 +1223,12 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
     <div className="max-w-6xl mx-auto space-y-6 text-[#10002b]">
       <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff]">
         <div>
-          <h2 className="text-xl font-bold text-[#10002b]">School Workers & Payroll</h2>
+          <h2 className="text-xl font-bold text-[#10002b]">
+            School Workers & Payroll
+          </h2>
           <p className="text-xs font-medium text-[#10002b]/80 mt-1">
-            Manage cooks, groundsmen, watchmen/security, cleaners, drivers, and support staff
+            Manage cooks, groundsmen, watchmen/security, cleaners, drivers, and
+            support staff
             {geofence
               ? ` · Geofence: ${geofence.name} (${geofence.radius_meters}m)`
               : " · Geofence not configured yet"}
@@ -1264,19 +1262,29 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-4 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff]">
-          <p className="text-xs font-bold uppercase text-[#5a189a]">Total Workers</p>
+          <p className="text-xs font-bold uppercase text-[#5a189a]">
+            Total Workers
+          </p>
           <p className="text-xl font-bold text-[#10002b] mt-1">{stats.total}</p>
         </div>
         <div className="p-4 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff]">
-          <p className="text-xs font-bold uppercase text-[#5a189a]">Active Workers</p>
-          <p className="text-xl font-bold text-emerald-700 mt-1">{stats.active}</p>
+          <p className="text-xs font-bold uppercase text-[#5a189a]">
+            Active Workers
+          </p>
+          <p className="text-xl font-bold text-emerald-700 mt-1">
+            {stats.active}
+          </p>
         </div>
         <div className="p-4 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff]">
           <p className="text-xs font-bold uppercase text-[#5a189a]">On Leave</p>
-          <p className="text-xl font-bold text-amber-700 mt-1">{stats.onLeave}</p>
+          <p className="text-xl font-bold text-amber-700 mt-1">
+            {stats.onLeave}
+          </p>
         </div>
         <div className="p-4 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff]">
-          <p className="text-xs font-bold uppercase text-[#5a189a]">Monthly Wage Bill</p>
+          <p className="text-xs font-bold uppercase text-[#5a189a]">
+            Monthly Wage Bill
+          </p>
           <p className="text-xl font-bold text-[#5a189a] mt-1">
             KES {formatKes(stats.payrollTotal)}
           </p>
@@ -1386,17 +1394,23 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                       <td className="p-3">
                         <div className="font-semibold">{worker.full_name}</div>
                         {worker.role && worker.role !== worker.category && (
-                          <div className="text-xs text-[#10002b]/65">{worker.role}</div>
+                          <div className="text-xs text-[#10002b]/65">
+                            {worker.role}
+                          </div>
                         )}
                       </td>
                       <td className="p-3">
-                        <div className="font-medium text-[#5a189a]">{worker.category}</div>
+                        <div className="font-medium text-[#5a189a]">
+                          {worker.category}
+                        </div>
                         <div className="text-xs text-[#10002b]/65">
                           {worker.employment_type || "Contract"}
                         </div>
                       </td>
                       <td className="p-3 text-xs">{worker.duty_area || "-"}</td>
-                      <td className="p-3 text-xs">{worker.phone_number || "-"}</td>
+                      <td className="p-3 text-xs">
+                        {worker.phone_number || "-"}
+                      </td>
                       <td className="p-3 font-semibold whitespace-nowrap">
                         <div>KES {formatKes(worker.monthly_pay)}</div>
                         {worker.last_paid_at && (
@@ -1432,7 +1446,9 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                           onClick={() => handleQuickStatusToggle(worker)}
                           className="px-2.5 py-1 rounded-lg bg-[#7b2cbf] text-white text-xs font-bold hover:bg-[#5a189a] cursor-pointer"
                         >
-                          {worker.status === "Active" ? "Set Leave" : "Activate"}
+                          {worker.status === "Active"
+                            ? "Set Leave"
+                            : "Activate"}
                         </button>
                         <button
                           type="button"
@@ -1464,7 +1480,9 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
 
       <section className="p-4 rounded-2xl border border-[#c77dff]/60 bg-white space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-bold text-[#10002b]">Recent Worker Payments</h3>
+          <h3 className="text-sm font-bold text-[#10002b]">
+            Recent Worker Payments
+          </h3>
           {payments.some(
             (p) => String(p.status || "").toUpperCase() === "PENDING"
           ) && (
@@ -1502,7 +1520,8 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                     const isPending =
                       String(pmt.status || "").toUpperCase() === "PENDING";
                     const badge = getPaymentStatusBadge(pmt.status);
-                    const primaryRef = pmt.mpesa_receipt || pmt.reference_code || "-";
+                    const primaryRef =
+                      pmt.mpesa_receipt || pmt.reference_code || "-";
                     const showCheckoutSub =
                       pmt.checkout_request_id &&
                       pmt.checkout_request_id !== primaryRef;
@@ -1521,7 +1540,9 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                           )}
                         </td>
                         <td className="p-3 font-semibold">{pmt.worker_name}</td>
-                        <td className="p-3 text-xs whitespace-nowrap">{pmt.pay_period}</td>
+                        <td className="p-3 text-xs whitespace-nowrap">
+                          {pmt.pay_period}
+                        </td>
                         <td className="p-3 text-xs whitespace-nowrap">
                           {pmt.payment_method}
                         </td>
@@ -1581,10 +1602,12 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
           aria-modal="true"
           aria-label="Configure campus geofence"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[#c77dff] bg-white p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-[#c77dff]/30 pb-3">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-[#c77dff] bg-white p-4 sm:p-5 space-y-3 shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#c77dff]/30 pb-2.5">
               <div>
-                <h3 className="text-lg font-bold text-[#10002b]">Campus Geofence</h3>
+                <h3 className="text-base font-bold text-[#10002b]">
+                  Campus Geofence
+                </h3>
                 <p className="text-xs text-[#10002b]/75">
                   Workers must be inside this radius to clock in or out
                 </p>
@@ -1598,9 +1621,11 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
               </button>
             </div>
 
-            <form onSubmit={handleSaveGeofence} className="space-y-3">
+            <form onSubmit={handleSaveGeofence} className="space-y-2.5">
               <div>
-                <label className="block text-xs font-bold mb-1">Geofence Name *</label>
+                <label className="block text-xs font-bold mb-1">
+                  Geofence Name *
+                </label>
                 <input
                   type="text"
                   value={geofenceForm.name}
@@ -1623,15 +1648,20 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs font-bold mb-1">Latitude *</label>
+                  <label className="block text-xs font-bold mb-1">
+                    Latitude *
+                  </label>
                   <input
                     type="number"
                     step="any"
                     value={geofenceForm.latitude}
                     onChange={(e) =>
-                      setGeofenceForm((p) => ({ ...p, latitude: e.target.value }))
+                      setGeofenceForm((p) => ({
+                        ...p,
+                        latitude: e.target.value,
+                      }))
                     }
                     placeholder="-1.170139"
                     className={`${CONTROL_CLASS} w-full`}
@@ -1639,13 +1669,18 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">Longitude *</label>
+                  <label className="block text-xs font-bold mb-1">
+                    Longitude *
+                  </label>
                   <input
                     type="number"
                     step="any"
                     value={geofenceForm.longitude}
                     onChange={(e) =>
-                      setGeofenceForm((p) => ({ ...p, longitude: e.target.value }))
+                      setGeofenceForm((p) => ({
+                        ...p,
+                        longitude: e.target.value,
+                      }))
                     }
                     placeholder="36.827515"
                     className={`${CONTROL_CLASS} w-full`}
@@ -1654,9 +1689,11 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs font-bold mb-1">Radius (meters) *</label>
+                  <label className="block text-xs font-bold mb-1">
+                    Radius (meters) *
+                  </label>
                   <input
                     type="number"
                     min="15"
@@ -1664,14 +1701,19 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                     step="1"
                     value={geofenceForm.radius_meters}
                     onChange={(e) =>
-                      setGeofenceForm((p) => ({ ...p, radius_meters: e.target.value }))
+                      setGeofenceForm((p) => ({
+                        ...p,
+                        radius_meters: e.target.value,
+                      }))
                     }
                     className={`${CONTROL_CLASS} w-full`}
                     required
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">Max Accuracy (m)</label>
+                  <label className="block text-xs font-bold mb-1">
+                    Max Accuracy (m)
+                  </label>
                   <input
                     type="number"
                     min="5"
@@ -1691,10 +1733,12 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
               </div>
 
               {geofenceError && (
-                <p className="text-xs font-semibold text-red-700">{geofenceError}</p>
+                <p className="text-xs font-semibold text-red-700">
+                  {geofenceError}
+                </p>
               )}
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex justify-end gap-2 pt-1.5">
                 <button
                   type="button"
                   onClick={() => setGeofenceOpen(false)}
@@ -1722,9 +1766,9 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
           aria-modal="true"
           aria-label={form.id ? "Edit worker" : "Add worker"}
         >
-          <div className="w-full max-w-xl rounded-2xl border border-[#c77dff] bg-white p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-[#c77dff]/30 pb-3">
-              <h3 className="text-lg font-bold text-[#10002b]">
+          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[#c77dff] bg-white p-4 sm:p-5 space-y-3 shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#c77dff]/30 pb-2.5">
+              <h3 className="text-base font-bold text-[#10002b]">
                 {form.id ? "Edit Worker Record" : "Add New Worker"}
               </h3>
               <button
@@ -1738,14 +1782,18 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
 
             <form
               onSubmit={handleSaveWorker}
-              className="grid grid-cols-1 sm:grid-cols-2 gap-4"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3"
             >
               <div>
-                <label className="block text-xs font-bold mb-1">Full Name *</label>
+                <label className="block text-xs font-bold mb-1">
+                  Full Name *
+                </label>
                 <input
                   type="text"
                   value={form.full_name}
-                  onChange={(e) => setForm((p) => ({ ...p, full_name: e.target.value }))}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, full_name: e.target.value }))
+                  }
                   placeholder="e.g. Peter Kamau"
                   className={`${CONTROL_CLASS} w-full`}
                   required
@@ -1753,11 +1801,15 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1">Staff Number *</label>
+                <label className="block text-xs font-bold mb-1">
+                  Staff Number *
+                </label>
                 <input
                   type="text"
                   value={form.staff_no}
-                  onChange={(e) => setForm((p) => ({ ...p, staff_no: e.target.value }))}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, staff_no: e.target.value }))
+                  }
                   placeholder="e.g. WRK-001"
                   className={`${CONTROL_CLASS} w-full`}
                   required
@@ -1768,7 +1820,9 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                 <label className="block text-xs font-bold mb-1">Category</label>
                 <select
                   value={form.category}
-                  onChange={(e) => setForm((p) => ({ ...p, category: e.target.value }))}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, category: e.target.value }))
+                  }
                   className={`${CONTROL_CLASS} w-full`}
                 >
                   {WORKER_CATEGORIES.map((cat) => (
@@ -1780,7 +1834,9 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1">Employment Type</label>
+                <label className="block text-xs font-bold mb-1">
+                  Employment Type
+                </label>
                 <select
                   value={form.employment_type}
                   onChange={(e) =>
@@ -1797,18 +1853,24 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1">Specific Role / Title</label>
+                <label className="block text-xs font-bold mb-1">
+                  Specific Role / Title
+                </label>
                 <input
                   type="text"
                   value={form.role}
-                  onChange={(e) => setForm((p) => ({ ...p, role: e.target.value }))}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, role: e.target.value }))
+                  }
                   placeholder="e.g. Head Cook, Night Watchman"
                   className={`${CONTROL_CLASS} w-full`}
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1">Phone Number</label>
+                <label className="block text-xs font-bold mb-1">
+                  Phone Number
+                </label>
                 <input
                   type="tel"
                   value={form.phone_number}
@@ -1821,18 +1883,24 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1">Assigned Area / Shift</label>
+                <label className="block text-xs font-bold mb-1">
+                  Assigned Area / Shift
+                </label>
                 <input
                   type="text"
                   value={form.duty_area}
-                  onChange={(e) => setForm((p) => ({ ...p, duty_area: e.target.value }))}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, duty_area: e.target.value }))
+                  }
                   placeholder="e.g. Kitchen, Playing Field, Gate B"
                   className={`${CONTROL_CLASS} w-full`}
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1">Monthly Pay (KES)</label>
+                <label className="block text-xs font-bold mb-1">
+                  Monthly Pay (KES)
+                </label>
                 <input
                   type="number"
                   min="0"
@@ -1847,7 +1915,9 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1">Date Joined</label>
+                <label className="block text-xs font-bold mb-1">
+                  Date Joined
+                </label>
                 <input
                   type="date"
                   value={form.date_joined}
@@ -1862,7 +1932,9 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                 <label className="block text-xs font-bold mb-1">Status</label>
                 <select
                   value={form.status}
-                  onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, status: e.target.value }))
+                  }
                   className={`${CONTROL_CLASS} w-full`}
                 >
                   {WORKER_STATUSES.map((st) => (
@@ -1879,7 +1951,7 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                 </p>
               )}
 
-              <div className="sm:col-span-2 flex justify-end gap-2 pt-2">
+              <div className="sm:col-span-2 flex justify-end gap-2 pt-1.5">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
@@ -1892,7 +1964,11 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                   disabled={saving}
                   className="px-4 py-2 rounded-xl bg-[#7b2cbf] text-white text-xs font-bold hover:bg-[#5a189a] disabled:opacity-60 cursor-pointer"
                 >
-                  {saving ? "Saving..." : form.id ? "Save Changes" : "Create Worker"}
+                  {saving
+                    ? "Saving..."
+                    : form.id
+                    ? "Save Changes"
+                    : "Create Worker"}
                 </button>
               </div>
             </form>
@@ -1907,10 +1983,10 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
           aria-modal="true"
           aria-label="Pay worker"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[#c77dff] bg-white p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-[#c77dff]/30 pb-3">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-[#c77dff] bg-white p-4 sm:p-5 space-y-3 shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#c77dff]/30 pb-2">
               <div>
-                <h3 className="text-lg font-bold text-[#10002b]">Pay Worker</h3>
+                <h3 className="text-base font-bold text-[#10002b]">Pay Worker</h3>
                 <p className="text-xs text-[#10002b]/75">
                   {payForm.worker.full_name} ({payForm.worker.staff_no} ·{" "}
                   {payForm.worker.category})
@@ -1925,12 +2001,12 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
               </button>
             </div>
 
-            <div className="rounded-xl border border-[#c77dff]/50 bg-[#faf5ff] p-3 flex items-center justify-between gap-3">
+            <div className="rounded-xl border border-[#c77dff]/50 bg-[#faf5ff] px-3 py-2 flex items-center justify-between gap-3">
               <div>
-                <p className="text-[11px] font-bold uppercase text-[#5a189a]">
+                <p className="text-[10px] font-bold uppercase text-[#5a189a]">
                   Stated Monthly Pay
                 </p>
-                <p className="text-sm font-extrabold text-emerald-700 mt-0.5">
+                <p className="text-sm font-extrabold text-emerald-700">
                   KES {formatKes(payForm.worker.monthly_pay)}
                 </p>
               </div>
@@ -1951,36 +2027,46 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                 )}
             </div>
 
-            <form onSubmit={handlePaySubmit} className="space-y-3">
-              <div>
-                <label className="block text-xs font-bold mb-1">Amount (KES) *</label>
-                <input
-                  type="number"
-                  min="1"
-                  step="0.01"
-                  value={payForm.amount}
-                  onChange={(e) => setPayForm((p) => ({ ...p, amount: e.target.value }))}
-                  className={`${CONTROL_CLASS} w-full`}
-                  required
-                />
+            <form onSubmit={handlePaySubmit} className="space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-bold mb-1">
+                    Amount (KES) *
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    value={payForm.amount}
+                    onChange={(e) =>
+                      setPayForm((p) => ({ ...p, amount: e.target.value }))
+                    }
+                    className={`${CONTROL_CLASS} w-full`}
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">
+                    Pay Period *
+                  </label>
+                  <input
+                    type="text"
+                    value={payForm.pay_period}
+                    onChange={(e) =>
+                      setPayForm((p) => ({ ...p, pay_period: e.target.value }))
+                    }
+                    placeholder="e.g. 2026-12"
+                    className={`${CONTROL_CLASS} w-full`}
+                    required
+                  />
+                </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1">Pay Period *</label>
-                <input
-                  type="text"
-                  value={payForm.pay_period}
-                  onChange={(e) =>
-                    setPayForm((p) => ({ ...p, pay_period: e.target.value }))
-                  }
-                  placeholder="e.g. 2026-12"
-                  className={`${CONTROL_CLASS} w-full`}
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold mb-1">Payment Method</label>
+                <label className="block text-xs font-bold mb-1">
+                  Payment Method
+                </label>
                 <select
                   value={payForm.payment_method}
                   onChange={(e) =>
@@ -2001,13 +2087,16 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
               </div>
 
               {payForm.payment_method === "M-Pesa" && (
-                <div className="rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]/70 p-3 space-y-2.5">
+                <div className="rounded-xl border border-[#c77dff]/40 bg-[#faf5ff]/70 p-2.5 space-y-2">
                   <label className="flex items-center gap-2 text-xs font-bold text-[#10002b] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={Boolean(payForm.stk_push)}
                       onChange={(e) =>
-                        setPayForm((p) => ({ ...p, stk_push: e.target.checked }))
+                        setPayForm((p) => ({
+                          ...p,
+                          stk_push: e.target.checked,
+                        }))
                       }
                       className="rounded border-[#c77dff]"
                     />
@@ -2023,7 +2112,10 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                         type="tel"
                         value={payForm.phone_number}
                         onChange={(e) =>
-                          setPayForm((p) => ({ ...p, phone_number: e.target.value }))
+                          setPayForm((p) => ({
+                            ...p,
+                            phone_number: e.target.value,
+                          }))
                         }
                         placeholder="e.g. 0712345678"
                         className={`${CONTROL_CLASS} w-full`}
@@ -2042,7 +2134,10 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                   type="text"
                   value={payForm.reference_code}
                   onChange={(e) =>
-                    setPayForm((p) => ({ ...p, reference_code: e.target.value }))
+                    setPayForm((p) => ({
+                      ...p,
+                      reference_code: e.target.value,
+                    }))
                   }
                   placeholder="Auto-generated if left blank"
                   className={`${CONTROL_CLASS} w-full`}
@@ -2054,7 +2149,9 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                 <input
                   type="text"
                   value={payForm.notes}
-                  onChange={(e) => setPayForm((p) => ({ ...p, notes: e.target.value }))}
+                  onChange={(e) =>
+                    setPayForm((p) => ({ ...p, notes: e.target.value }))
+                  }
                   placeholder="e.g. December salary via M-Pesa"
                   className={`${CONTROL_CLASS} w-full`}
                 />
@@ -2064,7 +2161,7 @@ function AdminWorkersView({ token, apiBase, attendanceUrl }) {
                 <p className="text-xs font-semibold text-red-700">{payError}</p>
               )}
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex justify-end gap-2 pt-1.5">
                 <button
                   type="button"
                   onClick={() => setPayModalOpen(false)}
@@ -2135,8 +2232,9 @@ function WorkerPortalView({
   }, []);
 
   useEffect(() => {
-    if (propToken && propToken !== token) {
-      setToken(propToken);
+    const resolved = getStoredToken(propToken);
+    if (resolved !== token) {
+      setToken(resolved);
     }
   }, [propToken, token]);
 
@@ -2320,9 +2418,12 @@ function WorkerPortalView({
       <div className="max-w-md mx-auto p-4 pt-20 lg:pt-8 sm:p-6 text-[#10002b]">
         <div className="rounded-2xl border border-[#c77dff]/60 bg-white p-6 space-y-5 shadow-sm">
           <div className="space-y-1">
-            <h1 className="text-xl font-bold text-[#10002b]">Worker Attendance Portal</h1>
+            <h1 className="text-xl font-bold text-[#10002b]">
+              Worker Attendance Portal
+            </h1>
             <p className="text-xs font-medium text-[#10002b]/75">
-              For cooks, groundsmen, watchmen/security, cleaners, drivers, and support staff
+              For cooks, groundsmen, watchmen/security, cleaners, drivers, and
+              support staff
             </p>
           </div>
 
@@ -2372,7 +2473,9 @@ function WorkerPortalView({
           {authMode === "login" ? (
             <form onSubmit={handleLogin} className="space-y-3">
               <div>
-                <label className="block text-xs font-bold mb-1">Username / Staff No</label>
+                <label className="block text-xs font-bold mb-1">
+                  Username / Staff No
+                </label>
                 <input
                   type="text"
                   value={username}
@@ -2406,7 +2509,9 @@ function WorkerPortalView({
           ) : (
             <form onSubmit={handleActivate} className="space-y-3">
               <div>
-                <label className="block text-xs font-bold mb-1">Staff Number *</label>
+                <label className="block text-xs font-bold mb-1">
+                  Staff Number *
+                </label>
                 <input
                   type="text"
                   value={staffNo}
@@ -2418,7 +2523,9 @@ function WorkerPortalView({
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1">Invite Code *</label>
+                <label className="block text-xs font-bold mb-1">
+                  Invite Code *
+                </label>
                 <input
                   type="text"
                   value={inviteToken}
@@ -2443,7 +2550,9 @@ function WorkerPortalView({
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1">Confirm Password *</label>
+                <label className="block text-xs font-bold mb-1">
+                  Confirm Password *
+                </label>
                 <input
                   type="password"
                   value={confirmPassword}
@@ -2474,9 +2583,12 @@ function WorkerPortalView({
     <div className="max-w-5xl mx-auto p-4 pt-20 lg:pt-6 sm:p-6 space-y-6 text-[#10002b]">
       <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff]">
         <div>
-          <h1 className="text-2xl font-bold text-[#10002b]">Geofenced Attendance</h1>
+          <h1 className="text-2xl font-bold text-[#10002b]">
+            Geofenced Attendance
+          </h1>
           <p className="text-xs font-medium text-[#10002b]/80 mt-1">
-            Date: <strong>{todayIso}</strong> · Must be inside the active school geofence to clock in or out
+            Date: <strong>{todayIso}</strong> · Must be inside the active school
+            geofence to clock in or out
           </p>
         </div>
 
@@ -2501,11 +2613,13 @@ function WorkerPortalView({
       <div className="p-5 rounded-2xl border border-[#c77dff]/60 bg-white space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-[#10002b]">Today&apos;s Shift Status</h2>
+            <h2 className="text-base font-bold text-[#10002b]">
+              Today&apos;s Shift Status
+            </h2>
             <p className="text-xs text-[#10002b]/75 mt-0.5">
-              Clock In: <strong>{formatTime(todayLog?.check_in_at)}</strong> · Clock Out:{" "}
-              <strong>{formatTime(todayLog?.check_out_at)}</strong> · Hours:{" "}
-              <strong>{todayLog?.hours_worked ?? "-"}</strong>
+              Clock In: <strong>{formatTime(todayLog?.check_in_at)}</strong> ·
+              Clock Out: <strong>{formatTime(todayLog?.check_out_at)}</strong>{" "}
+              · Hours: <strong>{todayLog?.hours_worked ?? "-"}</strong>
             </p>
           </div>
 
@@ -2527,7 +2641,10 @@ function WorkerPortalView({
         </div>
 
         <div>
-          <label htmlFor="attendance-notes" className="block text-xs font-bold mb-1">
+          <label
+            htmlFor="attendance-notes"
+            className="block text-xs font-bold mb-1"
+          >
             Optional Duty Note
           </label>
           <input
@@ -2592,10 +2709,14 @@ function WorkerPortalView({
       </div>
 
       <section className="p-4 rounded-2xl border border-[#c77dff]/60 bg-white space-y-3">
-        <h2 className="text-sm font-bold text-[#10002b]">Recent Attendance Logs</h2>
+        <h2 className="text-sm font-bold text-[#10002b]">
+          Recent Attendance Logs
+        </h2>
 
         {loadingLogs ? (
-          <p className="text-xs font-medium text-[#10002b]/75">Loading logs...</p>
+          <p className="text-xs font-medium text-[#10002b]/75">
+            Loading logs...
+          </p>
         ) : logs.length === 0 ? (
           <p className="text-xs font-medium text-[#10002b]/75">
             No attendance logs recorded yet.
@@ -2664,16 +2785,21 @@ export default function WorkersSection({
   checkOutUrl = `${API_ORIGIN}/api/workers/check-out/`,
   attendanceUrl = `${API_ORIGIN}/api/workers/attendance/`,
 }) {
-  const token = useMemo(() => getStoredToken(propToken), [propToken]);
+  const location = useLocation();
+  const token = useMemo(
+    () => getStoredToken(propToken),
+    [propToken, location.pathname]
+  );
   const effectiveRole = useMemo(
-    () => resolveRole(role || userRole, currentUser),
-    [role, userRole, currentUser]
+    () => resolveRole(role || userRole, currentUser, location.pathname),
+    [role, userRole, currentUser, location.pathname]
   );
   const isAdmin = ADMIN_ROLES.has(effectiveRole);
 
   if (isAdmin) {
     return (
       <AdminWorkersView
+        key={`admin-${location.pathname}`}
         token={token}
         apiBase={apiBase}
         attendanceUrl={attendanceUrl}
@@ -2683,6 +2809,7 @@ export default function WorkersSection({
 
   return (
     <WorkerPortalView
+      key={`worker-${location.pathname}-${token ? "auth" : "guest"}`}
       token={token}
       loginUrl={loginUrl}
       activateUrl={activateUrl}

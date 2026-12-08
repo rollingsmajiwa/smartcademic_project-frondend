@@ -2,16 +2,13 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import * as pdfjsLib from 'pdfjs-dist';
-// Bundled by Vite so the worker version always matches the installed pdfjs-dist.
-// If your pdfjs-dist is 3.x, change the file name to pdf.worker.min.js
-// (check node_modules/pdfjs-dist/build/ for the exact name).
 import pdfWorkerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { usePagination, Pagination } from './Pagination';
 import { fetchAdminParents, fetchAdminFeePayments } from './parentPortal';
 import {
   getAccessToken as getAuthAccessToken,
   installAxiosRefresh,
-} from './authRefresh';
+} from '../authRefresh';
 import AdminFees from './AdminFees';
 import AdminParentLinks from '../admin/AdminParentLinks';
 import WorkersSection from './WorkersSection';
@@ -25,7 +22,6 @@ const FEE_POLL_MS = 30000;
 const SEVEN_AM_MINUTES = 420;
 const FOUR_THIRTY_PM_MINUTES = 990;
 
-// ---------- Shared class strings ----------
 const thClass =
   'p-4 bg-[#10002b] text-white font-bold uppercase tracking-wider text-[10px] whitespace-nowrap';
 const modalInput =
@@ -58,7 +54,6 @@ const EMPTY_FORM = {
   teacher: '',
 };
 
-// Single place that reads the JWT, so every request and child component agrees.
 const getAccessToken = () =>
   getAuthAccessToken('') ||
   localStorage.getItem('access_token') ||
@@ -71,11 +66,20 @@ const formatKes = (v) =>
     maximumFractionDigits: 2,
   });
 
+function resolveActiveTabFromPath(pathname = '') {
+  if (pathname.includes('/teachers')) return 'teachers';
+  if (pathname.includes('/students')) return 'students';
+  if (pathname.includes('/classrooms')) return 'classrooms';
+  if (pathname.includes('/workers')) return 'workers';
+  if (pathname.includes('/attendance')) return 'attendance';
+  if (pathname.includes('/submissions')) return 'submissions';
+  if (pathname.includes('/parents')) return 'parents';
+  if (pathname.includes('/fees')) return 'fees';
+  return 'overview';
+}
+
 async function extractEmailsFromPdf(file) {
   const arrayBuffer = await file.arrayBuffer();
-
-  // Always set the worker here. Another dashboard file may have set a different
-  // (mismatched) worker version earlier, which breaks PDF parsing.
   pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerSrc;
 
   const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
@@ -114,20 +118,11 @@ export default function AdminDashboard({ currentUser = null }) {
     return undefined;
   }, []);
 
-  const activeTab = useMemo(() => {
-    const path = location.pathname;
-    if (path.includes('/teachers')) return 'teachers';
-    if (path.includes('/students')) return 'students';
-    if (path.includes('/classrooms')) return 'classrooms';
-    if (path.includes('/workers')) return 'workers';
-    if (path.includes('/attendance')) return 'attendance';
-    if (path.includes('/submissions')) return 'submissions';
-    if (path.includes('/parents')) return 'parents';
-    if (path.includes('/fees')) return 'fees';
-    return 'overview';
-  }, [location.pathname]);
+  const activeTab = useMemo(
+    () => resolveActiveTabFromPath(location.pathname),
+    [location.pathname]
+  );
 
-  // Data States
   const [teachers, setTeachers] = useState([]);
   const [students, setStudents] = useState([]);
   const [classrooms, setClassrooms] = useState([]);
@@ -139,12 +134,9 @@ export default function AdminDashboard({ currentUser = null }) {
   const [parentsCount, setParentsCount] = useState(0);
   const [loading, setLoading] = useState(false);
 
-  // Fee payments. The dashboard owns this list because the Overview card needs it
-  // even when the Fees tab is closed. The Fees tab (AdminFees) receives it as a prop.
   const [feePayments, setFeePayments] = useState([]);
   const [feesError, setFeesError] = useState('');
 
-  // ---------- Pagination ----------
   const teacherPager = usePagination(teachers, 10);
   const studentPager = usePagination(students, 10);
   const classroomPager = usePagination(classrooms, 10);
@@ -156,7 +148,6 @@ export default function AdminDashboard({ currentUser = null }) {
     };
   }, [feePayments]);
 
-  // Map auth users by id and email to check `is_active` and `is_admin_approved`
   const accountLookup = useMemo(() => {
     const byId = {};
     const byEmail = {};
@@ -183,8 +174,6 @@ export default function AdminDashboard({ currentUser = null }) {
     [accountLookup]
   );
 
-  // Only teachers and students need admin approval after activation.
-  // Parents and admins can log in as soon as they set a password.
   const pendingApprovals = useMemo(
     () =>
       accountUsers.filter(
@@ -196,7 +185,6 @@ export default function AdminDashboard({ currentUser = null }) {
     [accountUsers]
   );
 
-  // Group attendance logs by date and split them into Mon-Fri weeks (newest first)
   const { logsByDate, weeks } = useMemo(() => {
     const byDate = {};
     attendanceLogs.forEach((log) => {
@@ -255,16 +243,14 @@ export default function AdminDashboard({ currentUser = null }) {
 
   const weeksPager = usePagination(weeks, 2);
 
-  // Form & Modal States
   const [showModal, setShowModal] = useState(false);
   const [modalMode, setModalMode] = useState('create');
   const [userRoleType, setUserRoleType] = useState('teacher');
   const [selectedUserId, setSelectedUserId] = useState(null);
   const [selectedAccountUserId, setSelectedAccountUserId] = useState(null);
 
-  // Invitation Modal States (Single & Bulk PDF)
   const [showInviteModal, setShowInviteModal] = useState(false);
-  const [inviteMode, setInviteMode] = useState('single'); // 'single' | 'bulk'
+  const [inviteMode, setInviteMode] = useState('single');
   const [inviteEmail, setInviteEmail] = useState('');
   const [bulkInviteText, setBulkInviteText] = useState('');
   const [pdfFileName, setPdfFileName] = useState('');
@@ -393,14 +379,12 @@ export default function AdminDashboard({ currentUser = null }) {
     }
   }, []);
 
-  // Load initial admin datasets once on mount.
   useEffect(() => {
     fetchAdminData();
     fetchParentsCount();
     fetchFeePayments();
   }, [fetchAdminData, fetchParentsCount, fetchFeePayments]);
 
-  // Poll fee payments only while viewing the Fees tab.
   useEffect(() => {
     if (activeTab !== 'fees') return undefined;
     const id = setInterval(fetchFeePayments, FEE_POLL_MS);
@@ -786,7 +770,6 @@ export default function AdminDashboard({ currentUser = null }) {
       className="flex-1 w-full min-w-0 min-h-screen pt-20 px-4 pb-6 sm:px-6 lg:pt-8 lg:px-8 space-y-6 font-sans max-w-7xl mx-auto"
       style={{ backgroundColor: 'var(--sa-bg)', color: 'var(--sa-text)' }}
     >
-      {/* Top Header with Invite Button */}
       <div
         className="sa-card border border-[#c77dff] shadow-xs p-4 sm:p-6 rounded-2xl w-full flex flex-col gap-4 md:flex-row md:items-center md:justify-between"
         style={{ backgroundColor: 'var(--sa-surface)' }}
@@ -812,7 +795,6 @@ export default function AdminDashboard({ currentUser = null }) {
         </button>
       </div>
 
-      {/* PENDING ADMIN REVIEW ALERT BANNER */}
       {pendingApprovals.length > 0 && (
         <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
@@ -849,7 +831,6 @@ export default function AdminDashboard({ currentUser = null }) {
         </div>
       )}
 
-      {/* OVERVIEW TAB */}
       {activeTab === 'overview' && (
         <div className="space-y-6 w-full">
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 w-full">
@@ -896,7 +877,6 @@ export default function AdminDashboard({ currentUser = null }) {
         </div>
       )}
 
-      {/* WORKERS MANAGEMENT & PAYROLL TAB */}
       {activeTab === 'workers' && (
         <div className="w-full">
           <WorkersSection
@@ -908,7 +888,6 @@ export default function AdminDashboard({ currentUser = null }) {
         </div>
       )}
 
-      {/* TEACHERS CRUD MANAGEMENT & BOM PAYROLL TAB */}
       {activeTab === 'teachers' && (
         <div className="w-full space-y-8">
           <div className="space-y-6">
@@ -1027,7 +1006,6 @@ export default function AdminDashboard({ currentUser = null }) {
         </div>
       )}
 
-      {/* STUDENTS CRUD MANAGEMENT TAB */}
       {activeTab === 'students' && (
         <div className="w-full space-y-6">
           <div className="flex flex-wrap justify-between items-center gap-3 w-full">
@@ -1158,7 +1136,6 @@ export default function AdminDashboard({ currentUser = null }) {
         </div>
       )}
 
-      {/* PARENTS & CHILD LINKING TAB */}
       {activeTab === 'parents' && (
         <div className="w-full space-y-6">
           <div className="flex flex-wrap justify-between items-center gap-3 w-full">
@@ -1189,7 +1166,6 @@ export default function AdminDashboard({ currentUser = null }) {
         </div>
       )}
 
-      {/* CLASSROOMS CRUD MANAGEMENT TAB */}
       {activeTab === 'classrooms' && (
         <div className="w-full space-y-6">
           <div className="flex flex-wrap justify-between items-center gap-3 w-full">
@@ -1285,7 +1261,6 @@ export default function AdminDashboard({ currentUser = null }) {
         </div>
       )}
 
-      {/* FEES TAB */}
       {activeTab === 'fees' && (
         <AdminFees
           payments={feePayments}
@@ -1296,7 +1271,6 @@ export default function AdminDashboard({ currentUser = null }) {
         />
       )}
 
-      {/* ATTENDANCE TAB */}
       {activeTab === 'attendance' && (
         <div className="w-full space-y-8">
           <div className="w-full">
@@ -1473,7 +1447,6 @@ export default function AdminDashboard({ currentUser = null }) {
         </div>
       )}
 
-      {/* SUBMISSIONS TAB */}
       {activeTab === 'submissions' && (
         <div className="w-full space-y-6">
           <h2 className="text-base sm:text-lg font-extrabold text-[#10002b]">
@@ -1493,7 +1466,6 @@ export default function AdminDashboard({ currentUser = null }) {
         </div>
       )}
 
-      {/* INVITATION MODAL */}
       {showInviteModal && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
           <div className="bg-white rounded-2xl p-4 sm:p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto border border-[#c77dff] shadow-2xl space-y-4">
@@ -1722,7 +1694,6 @@ export default function AdminDashboard({ currentUser = null }) {
         </div>
       )}
 
-      {/* SHARED CREATE/EDIT MODAL */}
       {showModal && (
         <div className="fixed inset-0 bg-[#10002b]/50 backdrop-blur-xs flex justify-center items-center p-4 z-[60]">
           <div

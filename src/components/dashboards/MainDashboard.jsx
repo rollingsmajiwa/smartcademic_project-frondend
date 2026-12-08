@@ -6,7 +6,7 @@ import TeacherDashboard from './TeacherDashboard';
 import AdminDashboard from './AdminDashboard';
 import StudentDashboard from './StudentDashboard';
 import ParentDashboard from './ParentDashboard';
-import { getAccessToken } from './authRefresh';
+import { getAccessToken } from '../authRefresh';
 
 function resolveTabFromPath(pathname) {
   const parts = pathname.split('/').filter(Boolean);

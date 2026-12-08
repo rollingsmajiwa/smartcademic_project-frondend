@@ -16,7 +16,7 @@ import AdminDashboard from "./components/dashboards/AdminDashboard";
 import TeacherDashboard from "./components/dashboards/TeacherDashboard";
 import StudentDashboard from "./components/dashboards/StudentDashboard";
 import WorkersSection from "./components/dashboards/WorkersSection";
-import { getAccessToken } from "./components/dashboards/authRefresh";
+import { getAccessToken } from "./components/authRefresh";
 
 const ROLE_DASHBOARD_PATHS = {
   admin: "/dashboard/admin/overview",

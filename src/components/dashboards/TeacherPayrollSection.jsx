@@ -68,8 +68,9 @@ export default function TeacherPayrollSection({
 }) {
   const mountedRef = useRef(true);
   const abortRef = useRef(null);
+  const syncedInitialRef = useRef(false);
 
-  const [payments, setPayments] = useState(
+  const [payments, setPayments] = useState(() =>
     Array.isArray(initialPayments) ? initialPayments : []
   );
   const [loading, setLoading] = useState(false);
@@ -94,18 +95,15 @@ export default function TeacherPayrollSection({
   }, []);
 
   useEffect(() => {
-    if (Array.isArray(initialPayments)) {
+    if (
+      !syncedInitialRef.current &&
+      Array.isArray(initialPayments) &&
+      initialPayments.length > 0
+    ) {
+      syncedInitialRef.current = true;
       setPayments(initialPayments);
     }
   }, [initialPayments]);
-
-  const authHeaders = useMemo(
-    () => ({
-      Authorization: token ? `Bearer ${token}` : '',
-      'Content-Type': 'application/json',
-    }),
-    [token]
-  );
 
   const safeTeachers = useMemo(
     () => (Array.isArray(teachers) ? teachers : []),
@@ -143,7 +141,10 @@ export default function TeacherPayrollSection({
 
     try {
       const res = await axios.get(paymentsEndpoint, {
-        headers: authHeaders,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
         signal: controller.signal,
       });
       if (!mountedRef.current || controller.signal.aborted) return;
@@ -168,7 +169,7 @@ export default function TeacherPayrollSection({
         setLoading(false);
       }
     }
-  }, [paymentsEndpoint, token, authHeaders]);
+  }, [paymentsEndpoint, token]);
 
   useEffect(() => {
     loadPayments();
@@ -285,7 +286,12 @@ export default function TeacherPayrollSection({
     };
 
     try {
-      const res = await axios.post(endpoint, payload, { headers: authHeaders });
+      const res = await axios.post(endpoint, payload, {
+        headers: {
+          Authorization: token ? `Bearer ${token}` : '',
+          'Content-Type': 'application/json',
+        },
+      });
       if (!mountedRef.current) return;
 
       const createdRecord = res.data?.payment || {

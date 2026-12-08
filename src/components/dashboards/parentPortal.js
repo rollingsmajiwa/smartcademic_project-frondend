@@ -2,7 +2,7 @@ import {
   clearStoredTokens,
   getAccessToken,
   refreshAccessToken,
-} from "./authRefresh";
+} from "../authRefresh";
 
 // Same fallback as AdminDashboard.jsx so every page talks to the same backend.
 const API_BASE =
