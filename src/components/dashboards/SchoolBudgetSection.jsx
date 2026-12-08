@@ -294,6 +294,31 @@ export default function SchoolBudgetSection({
     return expenseForm.amount;
   }, [expenseForm.quantity, expenseForm.unit_price, expenseForm.amount]);
 
+  function resolveAllocationId(form) {
+    if (form.allocation_id) return Number(form.allocation_id);
+    const targetName = String(form.resource_name || form.description || "")
+      .trim()
+      .toLowerCase();
+    const sameCat = allocations.filter((a) => a.category === form.category);
+    if (!sameCat.length) return null;
+
+    if (targetName) {
+      const exact = sameCat.find(
+        (a) => String(a.title || "").trim().toLowerCase() === targetName
+      );
+      if (exact) return exact.id;
+
+      const partial = sameCat.find((a) => {
+        const t = String(a.title || "").trim().toLowerCase();
+        return t && (t.includes(targetName) || targetName.includes(t));
+      });
+      if (partial) return partial.id;
+    }
+
+    if (sameCat.length === 1) return sameCat[0].id;
+    return null;
+  }
+
   function handleExportCsv() {
     const periodTag = `${selectedYear === "ALL" ? "AllYears" : selectedYear}_${
       selectedTerm === "ALL" ? "AllTerms" : selectedTerm
@@ -312,7 +337,7 @@ export default function SchoolBudgetSection({
       ["Total Allocated Budget", computedSummary.totalAllocated.toFixed(2)],
       ["Remaining Budget vs. Spend", computedSummary.remainingBudget.toFixed(2)],
       [],
-      ["BUDGETED RESOURCES", "Category", "Resource / Line", "Budgeted Qty", "Unit", "Unit Price (KES)", "Allocated (KES)", "Spent (KES)", "Remaining (KES)"],
+      ["BUDGETED RESOURCES", "Category", "Resource / Line", "Budgeted Qty", "Unit", "Unit Price (KES)", "Allocated (KES)", "Used Qty", "Used Amount (KES)", "Remaining (KES)"],
       ...allocations.map((a) => [
         escapeCsv(a.category_display || a.category),
         escapeCsv(a.title),
@@ -320,6 +345,7 @@ export default function SchoolBudgetSection({
         escapeCsv(a.unit_label || "units"),
         Number(a.unit_price || 0).toFixed(2),
         Number(a.allocated_amount || 0).toFixed(2),
+        Number(a.spent_quantity || 0).toFixed(2),
         Number(a.spent_amount || 0).toFixed(2),
         Number(a.remaining_amount || 0).toFixed(2),
       ]),
@@ -490,13 +516,15 @@ export default function SchoolBudgetSection({
       return;
     }
 
+    const matchedAllocationId = resolveAllocationId(expenseForm);
+
     setSavingExpense(true);
     try {
       await axios.post(
         `${apiBase}expenses/`,
         {
           ...(budget?.id ? { budget: budget.id } : {}),
-          allocation: expenseForm.allocation_id ? Number(expenseForm.allocation_id) : null,
+          allocation: matchedAllocationId,
           category: expenseForm.category,
           resource_name: resource,
           payee: expenseForm.payee.trim(),
@@ -514,7 +542,7 @@ export default function SchoolBudgetSection({
       if (!mountedRef.current) return;
       setExpenseModalOpen(false);
       setExpenseForm(EMPTY_EXPENSE_FORM);
-      setNotice("Recorded itemized expense and updated account balance.");
+      setNotice("Recorded itemized expense and updated budgeted resource usage.");
       await fetchBudgetOverview();
     } catch (err) {
       if (!mountedRef.current) return;
@@ -1188,7 +1216,7 @@ export default function SchoolBudgetSection({
                   onChange={(e) =>
                     setAllocForm((p) => ({ ...p, title: e.target.value }))
                   }
-                  placeholder="e.g. Maize Bags, Cooking Oil, Electricity (KPLC)"
+                  placeholder="e.g. Maize flour, Cooking Oil, Electricity (KPLC)"
                   className={`${CONTROL_CLASS} w-full`}
                   required
                 />
@@ -1236,7 +1264,7 @@ export default function SchoolBudgetSection({
                     onChange={(e) =>
                       setAllocForm((p) => ({ ...p, unit_price: e.target.value }))
                     }
-                    placeholder="e.g. 3500"
+                    placeholder="e.g. 1000"
                     className={`${CONTROL_CLASS} w-full`}
                   />
                 </div>
@@ -1314,6 +1342,37 @@ export default function SchoolBudgetSection({
             <form onSubmit={handleRecordExpense} className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
+                  <label className="block text-xs font-bold mb-1">
+                    Budgeted Resource (optional)
+                  </label>
+                  <select
+                    value={expenseForm.allocation_id}
+                    onChange={(e) => {
+                      const chosenId = e.target.value;
+                      const found = allocations.find(
+                        (a) => String(a.id) === String(chosenId)
+                      );
+                      setExpenseForm((p) => ({
+                        ...p,
+                        allocation_id: chosenId,
+                        category: found ? found.category : p.category,
+                        unit_label: found?.unit_label || p.unit_label,
+                        resource_name:
+                          found && !p.resource_name ? found.title : p.resource_name,
+                      }));
+                    }}
+                    className={`${CONTROL_CLASS} w-full`}
+                  >
+                    <option value="">-- Auto-match by name/category --</option>
+                    {allocations.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.title} ({a.category_display || a.category})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
                   <label className="block text-xs font-bold mb-1">Category *</label>
                   <select
                     value={expenseForm.category}
@@ -1328,6 +1387,27 @@ export default function SchoolBudgetSection({
                       </option>
                     ))}
                   </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold mb-1">
+                    Specific Item / Bill Used *
+                  </label>
+                  <input
+                    type="text"
+                    value={expenseForm.resource_name}
+                    onChange={(e) =>
+                      setExpenseForm((p) => ({
+                        ...p,
+                        resource_name: e.target.value,
+                      }))
+                    }
+                    placeholder="e.g. Maize flour, Cooking Oil, KPLC Bill"
+                    className={`${CONTROL_CLASS} w-full`}
+                    required
+                  />
                 </div>
 
                 <div>
@@ -1347,41 +1427,20 @@ export default function SchoolBudgetSection({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    Specific Item / Bill Used *
-                  </label>
-                  <input
-                    type="text"
-                    value={expenseForm.resource_name}
-                    onChange={(e) =>
-                      setExpenseForm((p) => ({
-                        ...p,
-                        resource_name: e.target.value,
-                      }))
-                    }
-                    placeholder="e.g. Maize Flour, Cooking Oil, KPLC Bill"
-                    className={`${CONTROL_CLASS} w-full`}
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    Supplier / Biller *
-                  </label>
-                  <input
-                    type="text"
-                    value={expenseForm.payee}
-                    onChange={(e) =>
-                      setExpenseForm((p) => ({ ...p, payee: e.target.value }))
-                    }
-                    placeholder="e.g. Millers Ltd, Kenya Power"
-                    className={`${CONTROL_CLASS} w-full`}
-                    required
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-bold mb-1">
+                  Supplier / Biller *
+                </label>
+                <input
+                  type="text"
+                  value={expenseForm.payee}
+                  onChange={(e) =>
+                    setExpenseForm((p) => ({ ...p, payee: e.target.value }))
+                  }
+                  placeholder="e.g. Ngegu Miller, Kenya Power"
+                  className={`${CONTROL_CLASS} w-full`}
+                  required
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -1426,7 +1485,7 @@ export default function SchoolBudgetSection({
                     onChange={(e) =>
                       setExpenseForm((p) => ({ ...p, unit_price: e.target.value }))
                     }
-                    placeholder="e.g. 3400"
+                    placeholder="e.g. 950"
                     className={`${CONTROL_CLASS} w-full`}
                   />
                 </div>
