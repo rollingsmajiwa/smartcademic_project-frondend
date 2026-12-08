@@ -52,6 +52,28 @@ const escapeCsv = (val) => {
   return str;
 };
 
+const formatApiError = (err, fallback) => {
+  const data = err?.response?.data;
+  if (typeof data?.detail === "string" && data.detail.trim()) {
+    return data.detail;
+  }
+  if (typeof data?.message === "string" && data.message.trim()) {
+    return data.message;
+  }
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    const parts = Object.entries(data).map(([field, val]) => {
+      const text = Array.isArray(val)
+        ? val.map((item) => (typeof item === "object" ? JSON.stringify(item) : String(item))).join(", ")
+        : typeof val === "object" && val !== null
+        ? JSON.stringify(val)
+        : String(val);
+      return `${field}: ${text}`;
+    });
+    if (parts.length > 0) return parts.join(" | ");
+  }
+  return err?.message || fallback;
+};
+
 const EMPTY_EXPENSE_FORM = {
   category: "MEALS",
   allocation_id: "",
@@ -191,9 +213,7 @@ export default function SchoolBudgetSection({
       }
       if (err.response?.status !== 404) {
         setError(
-          err.response?.data?.detail ||
-            err.response?.data?.message ||
-            "Could not load school budget & account summary."
+          formatApiError(err, "Could not load school budget & account summary.")
         );
       }
     } finally {
@@ -412,7 +432,7 @@ export default function SchoolBudgetSection({
     } catch (err) {
       if (!mountedRef.current) return;
       setBudgetModalError(
-        err.response?.data?.detail || "Could not create term budget."
+        formatApiError(err, "Could not create term budget.")
       );
     } finally {
       if (mountedRef.current) setSavingBudget(false);
@@ -439,7 +459,7 @@ export default function SchoolBudgetSection({
     } catch (err) {
       if (!mountedRef.current) return;
       setError(
-        err.response?.data?.detail || "Could not update opening balance."
+        formatApiError(err, "Could not update opening balance.")
       );
     } finally {
       if (mountedRef.current) setSavingOpening(false);
@@ -486,7 +506,7 @@ export default function SchoolBudgetSection({
     } catch (err) {
       if (!mountedRef.current) return;
       setAllocError(
-        err.response?.data?.detail || "Could not save budget allocation."
+        formatApiError(err, "Could not save budget allocation.")
       );
     } finally {
       if (mountedRef.current) setSavingAlloc(false);
@@ -508,15 +528,20 @@ export default function SchoolBudgetSection({
       return;
     }
     const qty = Number(expenseForm.quantity || 0);
-    if (qty <= 0) {
+    if (Number.isNaN(qty) || qty <= 0) {
       setExpenseError("Enter a quantity greater than zero.");
       return;
     }
     const totalAmt = Number(computedExpenseTotal || 0);
-    if (totalAmt <= 0) {
+    if (Number.isNaN(totalAmt) || totalAmt <= 0) {
       setExpenseError("Enter unit price or total amount greater than zero.");
       return;
     }
+
+    const unitPriceVal =
+      expenseForm.unit_price !== "" && !Number.isNaN(Number(expenseForm.unit_price))
+        ? Number(Number(expenseForm.unit_price).toFixed(2))
+        : Number((totalAmt / qty).toFixed(2));
 
     const matchedAllocationId = resolveAllocationId(expenseForm);
 
@@ -533,8 +558,8 @@ export default function SchoolBudgetSection({
           description: (expenseForm.description || resource).trim(),
           quantity: qty,
           unit_label: (expenseForm.unit_label || "units").trim(),
-          unit_price: Number(expenseForm.unit_price || totalAmt / qty),
-          amount: totalAmt,
+          unit_price: unitPriceVal,
+          amount: Number(totalAmt.toFixed(2)),
           expense_date: expenseForm.expense_date,
           payment_method: expenseForm.payment_method,
           reference_code: expenseForm.reference_code.trim(),
@@ -544,12 +569,13 @@ export default function SchoolBudgetSection({
       if (!mountedRef.current) return;
       setExpenseModalOpen(false);
       setExpenseForm(EMPTY_EXPENSE_FORM);
+      pager.setPage(1);
       setNotice("Recorded itemized expense and updated budgeted resource usage.");
       await fetchBudgetOverview();
     } catch (err) {
       if (!mountedRef.current) return;
       setExpenseError(
-        err.response?.data?.detail || "Failed to record expense."
+        formatApiError(err, "Failed to record expense.")
       );
     } finally {
       if (mountedRef.current) setSavingExpense(false);
@@ -569,7 +595,7 @@ export default function SchoolBudgetSection({
       await fetchBudgetOverview();
     } catch (err) {
       if (!mountedRef.current) return;
-      setError(err.response?.data?.detail || "Could not void expense.");
+      setError(formatApiError(err, "Could not void expense."));
     }
   }
 
