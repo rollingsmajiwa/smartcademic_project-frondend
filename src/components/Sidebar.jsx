@@ -18,6 +18,7 @@ import {
   FileCheck,
   Award,
   Wallet,
+  Receipt,
   HardHat,
   Menu,
   X,
@@ -62,6 +63,7 @@ const ROLE_MENUS = {
     { id: 'parents', label: 'Manage Parents', icon: Users },
     { id: 'workers', label: 'Manage Workers', icon: HardHat },
     { id: 'fees', label: 'School Fees', icon: Wallet },
+    { id: 'budget', label: 'Budget & Expenses', icon: Receipt },
     { id: 'attendance', label: 'Teacher Attendance', icon: MapPin },
   ],
   worker: [

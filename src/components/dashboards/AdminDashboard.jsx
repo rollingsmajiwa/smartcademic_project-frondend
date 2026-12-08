@@ -13,6 +13,7 @@ import AdminFees from './AdminFees';
 import AdminParentLinks from '../admin/AdminParentLinks';
 import WorkersSection from './WorkersSection';
 import TeacherPayrollSection from './TeacherPayrollSection';
+import SchoolBudgetSection from './SchoolBudgetSection';
 
 const API_ORIGIN =
   import.meta.env.VITE_API_URL || 'https://smartcademic-project.onrender.com';
@@ -75,6 +76,7 @@ function resolveActiveTabFromPath(pathname = '') {
   if (pathname.includes('/submissions')) return 'submissions';
   if (pathname.includes('/parents')) return 'parents';
   if (pathname.includes('/fees')) return 'fees';
+  if (pathname.includes('/budget')) return 'budget';
   return 'overview';
 }
 
@@ -783,7 +785,7 @@ export default function AdminDashboard({ currentUser = null }) {
           </h1>
           <p className="text-xs mt-1 text-[#10002b]/70">
             Invite users individually or via PDF batch upload, review activated profiles, manage BoM
-            teacher payroll and workers, and monitor school fees and teacher attendance.
+            teacher payroll and workers, and monitor school budget, fees, and teacher attendance.
           </p>
         </div>
         <button
@@ -858,6 +860,11 @@ export default function AdminDashboard({ currentUser = null }) {
                 value: formatKes(feeTotals.collected),
                 to: '/dashboard/admin/fees',
               },
+              {
+                label: 'Budget & Expenses',
+                value: 'View Ledger',
+                to: '/dashboard/admin/budget',
+              },
             ].map((card) => (
               <div
                 key={card.label}
@@ -874,6 +881,15 @@ export default function AdminDashboard({ currentUser = null }) {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {activeTab === 'budget' && (
+        <div className="w-full">
+          <SchoolBudgetSection
+            token={getAccessToken()}
+            feesCollectedFallback={feeTotals.collected}
+          />
         </div>
       )}
 
