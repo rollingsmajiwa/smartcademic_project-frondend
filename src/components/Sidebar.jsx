@@ -20,6 +20,7 @@ import {
   Wallet,
   Receipt,
   HardHat,
+  CalendarRange,
   Menu,
   X,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ const ROLE_MENUS = {
   teacher: [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'overview', label: 'Overview Dashboard', icon: BookOpen },
+    { id: 'planning', label: 'CBC Planning Tools', icon: CalendarRange },
     { id: 'revisions', label: 'Revision Materials', icon: BookOpenCheck },
     { id: 'assignments', label: 'Assignments Hub', icon: FileText },
     { id: 'exams', label: 'Exams Manager', icon: GraduationCap },

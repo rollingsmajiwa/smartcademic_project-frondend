@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { usePagination, Pagination } from './Pagination';
+import TeacherToolsPanel from './TeacherToolsPanel';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://smartcademic-project.onrender.com';
 const API = `${API_BASE}/api/teachers`;
@@ -161,6 +162,7 @@ export default function TeacherDashboard({
     if (path.includes('/analytics')) return 'analytics';
     if (path.includes('/attendance') || path.includes('/geo')) return 'attendance';
     if (path.includes('/reports')) return 'reports';
+    if (path.includes('/planning') || path.includes('/tools')) return 'planning';
     return 'overview';
   };
 
@@ -176,9 +178,15 @@ export default function TeacherDashboard({
     analytics: '/dashboard/teacher/analytics',
     attendance: '/dashboard/teacher/attendance',
     reports: '/dashboard/teacher/reports',
+    planning: '/dashboard/teacher/planning',
   };
   // Alternative names a parent might use for the same tab
-  const TAB_ALIASES = { revisions: 'materials', grading: 'submissions', geo: 'attendance' };
+  const TAB_ALIASES = {
+    revisions: 'materials',
+    grading: 'submissions',
+    geo: 'attendance',
+    tools: 'planning',
+  };
 
   // If a parent controls the tab, use it; otherwise follow the URL
   const routeTab = getActiveTab();
@@ -738,7 +746,7 @@ export default function TeacherDashboard({
       });
       setUseDefaultTemplate(Boolean(res.data?.use_default_template));
       setTemplatePreviewHtml(res.data?.preview_html || '');
-        setTemplatePreviewCompareHtml(res.data?.preview_compare_html || '');
+      setTemplatePreviewCompareHtml(res.data?.preview_compare_html || '');
       setShowTemplatePreview(true);
       if (withAi) setAiEditInstruction('');
       const hadLogo = Boolean(templateFile);
@@ -985,146 +993,146 @@ export default function TeacherDashboard({
   };
 
   const pickScheme = (e, onValid) => {
-  const file = e.target.files?.[0] || null;
-  const check = validateFileType(file, ACCEPTED_SCHEME_TYPES);
-  if (!check.ok) {
-    setSchemeError(check.message);
-    e.target.value = '';
-    onValid(null);
-    return;
-  }
-  setSchemeError('');
-  onValid(file);
-};
+    const file = e.target.files?.[0] || null;
+    const check = validateFileType(file, ACCEPTED_SCHEME_TYPES);
+    if (!check.ok) {
+      setSchemeError(check.message);
+      e.target.value = '';
+      onValid(null);
+      return;
+    }
+    setSchemeError('');
+    onValid(file);
+  };
 
-// Used by BOTH the assignment form and the exam form
-const renderSchemeFields = (scheme, setScheme, keyPrefix) => (
-  <div className="p-3.5 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff] space-y-3">
-    <div>
-      <label className="block text-xs font-bold mb-1.5 text-[#10002b]">
-        Marking Scheme / Answer Key (optional, recommended)
-      </label>
-      <input
-        key={`${keyPrefix}-${fileInputKey}`}
-        type="file"
-        accept={ACCEPTED_SCHEME_TYPES.join(',')}
-        onChange={(e) => pickScheme(e, (f) => setScheme((p) => ({ ...p, file: f })))}
-        className={fileInputClass}
-      />
-      <p className={hintClass}>
-        PDF, Word (.docx), text or image. Students never see this file. AI marking follows it.
-      </p>
-    </div>
-    <div>
-      <label className="block text-xs font-bold mb-1.5 text-[#10002b]">Or paste the answers</label>
-      <textarea
-        rows="4"
-        placeholder="e.g. 1.C 2.A 3.D ... and the Section B model answers"
-        value={scheme.text}
-        onChange={(e) => setScheme((p) => ({ ...p, text: e.target.value }))}
-        className={inputClass}
-      />
-    </div>
-    {schemeError && <p className={fileErrorClass}>{schemeError}</p>}
-  </div>
-);
-
-// Attach or replace the scheme of a task that is already posted
-const handleSaveScheme = async (kind, taskId) => {
-  const key = `${kind}-${taskId}`;
-  const draft = schemeDrafts[key] || {};
-  const text = (draft.text || '').trim();
-  const setMsg = (type, message) => setSchemeMessages((p) => ({ ...p, [key]: { type, message } }));
-
-  if (!draft.file && !text) {
-    setMsg('error', 'Choose a file or paste the answer key first.');
-    return;
-  }
-  const check = validateFileType(draft.file, ACCEPTED_SCHEME_TYPES);
-  if (!check.ok) {
-    setMsg('error', check.message);
-    return;
-  }
-
-  const formData = new FormData();
-  formData.append('task_type', kind);
-  formData.append('task_id', taskId);
-  if (draft.file) formData.append('marking_scheme_file', draft.file);
-  if (text) formData.append('marking_scheme_text', text);
-
-  setSchemeBusyKey(key);
-  try {
-    await axios.post(`${API}/marking-scheme/`, formData, {
-      headers: { ...authConfig().headers, 'Content-Type': 'multipart/form-data' },
-    });
-    setSchemeSaved((p) => ({ ...p, [key]: true }));
-    setSchemeDrafts((p) => ({ ...p, [key]: { file: null, text: '' } }));
-    setSchemeInputKey((k) => k + 1);
-    setMsg('ok', 'Marking scheme saved. AI Draft Mark will now follow it.');
-  } catch (err) {
-    if (handleAuthFailure(err)) return;
-    setMsg('error', describeError(err, 'Could not save the marking scheme'));
-  } finally {
-    setSchemeBusyKey(null);
-  }
-};
-
-const renderSchemePanel = (kind, sub) => {
-  const taskId = kind === 'exam' ? sub.exam : sub.assignment;
-  if (!taskId) return null;
-  const key = `${kind}-${taskId}`;
-  const draft = schemeDrafts[key] || { file: null, text: '' };
-  const hasScheme = schemeSaved[key] ?? Boolean(sub.has_marking_scheme);
-  const msg = schemeMessages[key];
-
-  return (
-    <details className="rounded-lg border border-[#c77dff]/60 bg-white p-2.5">
-      <summary className="cursor-pointer text-[11px] font-bold text-[#10002b]">
-        Marking scheme: {hasScheme ? 'uploaded' : 'not uploaded (AI will guess the answers)'}
-      </summary>
-      <div className="mt-2 space-y-2">
+  // Used by BOTH the assignment form and the exam form
+  const renderSchemeFields = (scheme, setScheme, keyPrefix) => (
+    <div className="p-3.5 rounded-xl border border-[#c77dff]/60 bg-[#faf5ff] space-y-3">
+      <div>
+        <label className="block text-xs font-bold mb-1.5 text-[#10002b]">
+          Marking Scheme / Answer Key (optional, recommended)
+        </label>
         <input
-          key={`scheme-${key}-${schemeInputKey}`}
+          key={`${keyPrefix}-${fileInputKey}`}
           type="file"
           accept={ACCEPTED_SCHEME_TYPES.join(',')}
-          onChange={(e) => {
-            const file = e.target.files?.[0] || null;
-            const check = validateFileType(file, ACCEPTED_SCHEME_TYPES);
-            if (!check.ok) {
-              setSchemeMessages((p) => ({ ...p, [key]: { type: 'error', message: check.message } }));
-              e.target.value = '';
-              return;
-            }
-            setSchemeDrafts((p) => ({ ...p, [key]: { ...(p[key] || { text: '' }), file } }));
-          }}
+          onChange={(e) => pickScheme(e, (f) => setScheme((p) => ({ ...p, file: f })))}
           className={fileInputClass}
         />
-        <textarea
-          rows="3"
-          placeholder="Or paste the answer key, e.g. 1.C 2.A 3.D ..."
-          value={draft.text}
-          onChange={(e) =>
-            setSchemeDrafts((p) => ({ ...p, [key]: { ...(p[key] || { file: null }), text: e.target.value } }))
-          }
-          className="w-full p-2 text-xs border border-[#c77dff] rounded-lg bg-white text-[#10002b] focus:outline-none"
-        />
-        <button
-          type="button"
-          disabled={schemeBusyKey === key}
-          onClick={() => handleSaveScheme(kind, taskId)}
-          className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#10002b] text-white hover:bg-[#c77dff] hover:text-[#10002b] transition cursor-pointer disabled:opacity-50"
-        >
-          {schemeBusyKey === key ? 'Saving...' : 'Save marking scheme'}
-        </button>
-        {msg && (
-          <p className={msg.type === 'ok' ? 'text-[11px] font-bold text-green-700 break-words' : fileErrorClass}>
-            {msg.message}
-          </p>
-        )}
+        <p className={hintClass}>
+          PDF, Word (.docx), text or image. Students never see this file. AI marking follows it.
+        </p>
       </div>
-    </details>
+      <div>
+        <label className="block text-xs font-bold mb-1.5 text-[#10002b]">Or paste the answers</label>
+        <textarea
+          rows="4"
+          placeholder="e.g. 1.C 2.A 3.D ... and the Section B model answers"
+          value={scheme.text}
+          onChange={(e) => setScheme((p) => ({ ...p, text: e.target.value }))}
+          className={inputClass}
+        />
+      </div>
+      {schemeError && <p className={fileErrorClass}>{schemeError}</p>}
+    </div>
   );
-};
+
+  // Attach or replace the scheme of a task that is already posted
+  const handleSaveScheme = async (kind, taskId) => {
+    const key = `${kind}-${taskId}`;
+    const draft = schemeDrafts[key] || {};
+    const text = (draft.text || '').trim();
+    const setMsg = (type, message) => setSchemeMessages((p) => ({ ...p, [key]: { type, message } }));
+
+    if (!draft.file && !text) {
+      setMsg('error', 'Choose a file or paste the answer key first.');
+      return;
+    }
+    const check = validateFileType(draft.file, ACCEPTED_SCHEME_TYPES);
+    if (!check.ok) {
+      setMsg('error', check.message);
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append('task_type', kind);
+    formData.append('task_id', taskId);
+    if (draft.file) formData.append('marking_scheme_file', draft.file);
+    if (text) formData.append('marking_scheme_text', text);
+
+    setSchemeBusyKey(key);
+    try {
+      await axios.post(`${API}/marking-scheme/`, formData, {
+        headers: { ...authConfig().headers, 'Content-Type': 'multipart/form-data' },
+      });
+      setSchemeSaved((p) => ({ ...p, [key]: true }));
+      setSchemeDrafts((p) => ({ ...p, [key]: { file: null, text: '' } }));
+      setSchemeInputKey((k) => k + 1);
+      setMsg('ok', 'Marking scheme saved. AI Draft Mark will now follow it.');
+    } catch (err) {
+      if (handleAuthFailure(err)) return;
+      setMsg('error', describeError(err, 'Could not save the marking scheme'));
+    } finally {
+      setSchemeBusyKey(null);
+    }
+  };
+
+  const renderSchemePanel = (kind, sub) => {
+    const taskId = kind === 'exam' ? sub.exam : sub.assignment;
+    if (!taskId) return null;
+    const key = `${kind}-${taskId}`;
+    const draft = schemeDrafts[key] || { file: null, text: '' };
+    const hasScheme = schemeSaved[key] ?? Boolean(sub.has_marking_scheme);
+    const msg = schemeMessages[key];
+
+    return (
+      <details className="rounded-lg border border-[#c77dff]/60 bg-white p-2.5">
+        <summary className="cursor-pointer text-[11px] font-bold text-[#10002b]">
+          Marking scheme: {hasScheme ? 'uploaded' : 'not uploaded (AI will guess the answers)'}
+        </summary>
+        <div className="mt-2 space-y-2">
+          <input
+            key={`scheme-${key}-${schemeInputKey}`}
+            type="file"
+            accept={ACCEPTED_SCHEME_TYPES.join(',')}
+            onChange={(e) => {
+              const file = e.target.files?.[0] || null;
+              const check = validateFileType(file, ACCEPTED_SCHEME_TYPES);
+              if (!check.ok) {
+                setSchemeMessages((p) => ({ ...p, [key]: { type: 'error', message: check.message } }));
+                e.target.value = '';
+                return;
+              }
+              setSchemeDrafts((p) => ({ ...p, [key]: { ...(p[key] || { text: '' }), file } }));
+            }}
+            className={fileInputClass}
+          />
+          <textarea
+            rows="3"
+            placeholder="Or paste the answer key, e.g. 1.C 2.A 3.D ..."
+            value={draft.text}
+            onChange={(e) =>
+              setSchemeDrafts((p) => ({ ...p, [key]: { ...(p[key] || { file: null }), text: e.target.value } }))
+            }
+            className="w-full p-2 text-xs border border-[#c77dff] rounded-lg bg-white text-[#10002b] focus:outline-none"
+          />
+          <button
+            type="button"
+            disabled={schemeBusyKey === key}
+            onClick={() => handleSaveScheme(kind, taskId)}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#10002b] text-white hover:bg-[#c77dff] hover:text-[#10002b] transition cursor-pointer disabled:opacity-50"
+          >
+            {schemeBusyKey === key ? 'Saving...' : 'Save marking scheme'}
+          </button>
+          {msg && (
+            <p className={msg.type === 'ok' ? 'text-[11px] font-bold text-green-700 break-words' : fileErrorClass}>
+              {msg.message}
+            </p>
+          )}
+        </div>
+      </details>
+    );
+  };
 
   const renderAIDraftRow = (kind, sub) => {
     const key = `${kind}-${sub.id}`;
@@ -1290,6 +1298,13 @@ const renderSchemePanel = (kind, sub) => {
                 className="sa-btn-secondary py-2.5 px-4 rounded-xl text-xs font-bold bg-white text-[#10002b] border border-[#c77dff] hover:bg-[#c77dff] hover:text-[#10002b] transition-all cursor-pointer shadow-xs"
               >
                 Generate Report Forms
+              </button>
+              <button
+                type="button"
+                onClick={() => goToTab('planning')}
+                className="sa-btn-secondary py-2.5 px-4 rounded-xl text-xs font-bold bg-white text-[#10002b] border border-[#c77dff] hover:bg-[#c77dff] hover:text-[#10002b] transition-all cursor-pointer shadow-xs"
+              >
+                CBC Planning Tools
               </button>
             </div>
           </div>
@@ -2405,6 +2420,16 @@ const renderSchemePanel = (kind, sub) => {
               </div>
             </div>
           ) : null}
+        </div>
+      )}
+
+      {/* CBC PLANNING & CURRICULUM TOOLS TAB */}
+      {activeTab === 'planning' && (
+        <div
+          className={`${cardClass} p-2 sm:p-4 w-full min-w-0`}
+          style={{ backgroundColor: 'var(--sa-surface)' }}
+        >
+          <TeacherToolsPanel apiBase={API} />
         </div>
       )}
     </div>

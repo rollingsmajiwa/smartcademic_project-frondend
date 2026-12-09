@@ -646,6 +646,18 @@ export default function AdminDashboard({ currentUser = null }) {
     }
   };
 
+  const buildSavePayload = () => {
+    const payload = { ...formData };
+    if (!payload.password) delete payload.password;
+    if (userRoleType === 'classroom' && payload.teacher === '') {
+      payload.teacher = null;
+    }
+    if (userRoleType === 'student' && payload.classroom === '') {
+      payload.classroom = null;
+    }
+    return payload;
+  };
+
   const handleSaveUser = async (e) => {
     e.preventDefault();
     let endpoint = `${API_ORIGIN}/api/admin/teachers/`;
@@ -653,14 +665,20 @@ export default function AdminDashboard({ currentUser = null }) {
     if (userRoleType === 'classroom')
       endpoint = `${API_ORIGIN}/api/admin/classrooms/`;
 
+    const payload = buildSavePayload();
+
     try {
       if (modalMode === 'create') {
-        await axios.post(endpoint, formData, getAuthConfig());
+        await axios.post(endpoint, payload, getAuthConfig());
         alert(
           `${userRoleType.charAt(0).toUpperCase() + userRoleType.slice(1)} created successfully!`
         );
       } else {
-        await axios.patch(`${endpoint}${selectedUserId}/`, formData, getAuthConfig());
+        await axios.patch(
+          `${endpoint}${selectedUserId}/`,
+          payload,
+          getAuthConfig()
+        );
 
         if (
           (userRoleType === 'teacher' || userRoleType === 'student') &&
@@ -687,7 +705,12 @@ export default function AdminDashboard({ currentUser = null }) {
       fetchAdminData();
     } catch (err) {
       console.error('Save failed:', err.response?.data || err);
-      alert(JSON.stringify(err.response?.data) || 'Action failed.');
+      const rawData = err.response?.data;
+      const msg =
+        typeof rawData === 'string'
+          ? rawData.slice(0, 300)
+          : JSON.stringify(rawData || err.message || 'Action failed.');
+      alert(msg);
     }
   };
 
