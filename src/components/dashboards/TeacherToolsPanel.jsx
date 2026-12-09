@@ -1050,12 +1050,11 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         start_date: schemeForm.start_date,
         end_date: schemeForm.end_date,
         lessons_per_week: Number(schemeForm.lessons_per_week) || 5,
+        area_name: currentArea.name,
+        grade_label: selectedGrade,
       };
       if (selectedAreaId) {
         payload.area = Number(selectedAreaId);
-      } else {
-        payload.area_name = currentArea.name;
-        payload.grade_label = selectedGrade;
       }
 
       const created = await apiRequest(`${apiBase}/tools/schemes/`, {
@@ -1393,12 +1392,11 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
           (chosenSub?.learning_outcomes
             ? `Outcomes addressed: ${chosenSub.learning_outcomes}`
             : ""),
+        area_name: currentArea.name,
+        grade_label: selectedGrade,
       };
       if (selectedAreaId) {
         payload.area = Number(selectedAreaId);
-      } else {
-        payload.area_name = currentArea.name;
-        payload.grade_label = selectedGrade;
       }
 
       const created = await apiRequest(`${apiBase}/tools/records-of-work/`, {
@@ -1524,12 +1522,11 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         term,
         academic_year: Number(academicYear),
         records,
+        area_name: currentArea.name,
+        grade_label: selectedGrade,
       };
       if (selectedAreaId) {
         payload.area = Number(selectedAreaId);
-      } else {
-        payload.area_name = currentArea.name;
-        payload.grade_label = selectedGrade;
       }
 
       await apiRequest(`${apiBase}/tools/learner-progress/`, {
