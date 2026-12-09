@@ -1302,7 +1302,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     }
   }
 
-  async function handleInlineReflectionSave(entryId, reflectionValue) {
+  function handleInlineReflectionChange(entryId, reflectionValue) {
     setActiveScheme((prev) => {
       if (!prev?.entries) return prev;
       return {
@@ -1312,7 +1312,9 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         ),
       };
     });
+  }
 
+  async function handleInlineReflectionSave(entryId, reflectionValue) {
     try {
       await apiRequest(`${apiBase}/tools/scheme-entries/${entryId}/`, {
         method: "PATCH",
@@ -1384,6 +1386,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     const heading =
       planTitle.trim() ||
       `${selectedGrade} ${currentArea?.name || "LEARNING AREA"} SCHEMES OF WORK (${term} ${academicYear})`;
+    let lastStrandCsv = "";
     const rows = [
       [
         "Wk",
@@ -1399,6 +1402,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       ],
       ...schemeEntries.map((entry) => {
         if (entry.is_holiday_or_break) {
+          lastStrandCsv = "";
           return [
             entry.week_number ?? "",
             "",
@@ -1412,24 +1416,32 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             "",
           ];
         }
-        const subTitle =
-          entry.sub_strand_title ||
-          (typeof entry.sub_strand === "object"
-            ? entry.sub_strand?.title
-            : entry.sub_strand) ||
-          "";
-        const strandTitle =
-          entry.strand_title ||
-          (typeof entry.sub_strand === "object"
-            ? entry.sub_strand?.strand?.title
-            : "") ||
-          currentArea?.name ||
-          "";
+        const isOpeningRev =
+          Number(entry.week_number) === 1 && Number(entry.lesson_number) === 1;
+        const subTitle = isOpeningRev
+          ? "Revision of Previous Work"
+          : entry.sub_strand_title ||
+            (typeof entry.sub_strand === "object"
+              ? entry.sub_strand?.title
+              : entry.sub_strand) ||
+            "";
+        const rawStrand = isOpeningRev
+          ? "REVISION"
+          : entry.strand_title ||
+            (typeof entry.sub_strand === "object"
+              ? entry.sub_strand?.strand?.title
+              : "") ||
+            "";
+        let strandDisplay = "";
+        if (rawStrand && rawStrand.toLowerCase() !== lastStrandCsv.toLowerCase()) {
+          strandDisplay = rawStrand.toUpperCase();
+          lastStrandCsv = rawStrand;
+        }
 
         return [
           entry.week_number ?? "",
           entry.lesson_number ?? "",
-          entry.lesson_number === 1 ? strandTitle : "",
+          strandDisplay,
           subTitle,
           formatSampleOutcomes(
             entry.specific_learning_outcomes || "",
@@ -1477,27 +1489,37 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       <span>TEACHERS NAME: ${escapeHtml(teacherName.trim() || ".................................")}</span>
     `;
 
+    let lastStrandPrint = "";
     const tableRows = schemeEntries
       .map((entry) => {
         if (entry.is_holiday_or_break) {
+          lastStrandPrint = "";
           return `<tr class="break-row">
             <td>${escapeHtml(entry.week_number ?? "")}</td>
             <td colspan="9">${escapeHtml(entry.break_label || "HALF TERM")}</td>
           </tr>`;
         }
-        const subTitle =
-          entry.sub_strand_title ||
-          (typeof entry.sub_strand === "object"
-            ? entry.sub_strand?.title
-            : entry.sub_strand) ||
-          "-";
-        const strandTitle =
-          entry.strand_title ||
-          (typeof entry.sub_strand === "object"
-            ? entry.sub_strand?.strand?.title
-            : "") ||
-          currentArea?.name ||
-          "";
+        const isOpeningRev =
+          Number(entry.week_number) === 1 && Number(entry.lesson_number) === 1;
+        const subTitle = isOpeningRev
+          ? "Revision of Previous Work"
+          : entry.sub_strand_title ||
+            (typeof entry.sub_strand === "object"
+              ? entry.sub_strand?.title
+              : entry.sub_strand) ||
+            "-";
+        const rawStrand = isOpeningRev
+          ? "REVISION"
+          : entry.strand_title ||
+            (typeof entry.sub_strand === "object"
+              ? entry.sub_strand?.strand?.title
+              : "") ||
+            "";
+        let strandDisplay = "";
+        if (rawStrand && rawStrand.toLowerCase() !== lastStrandPrint.toLowerCase()) {
+          strandDisplay = rawStrand.toUpperCase();
+          lastStrandPrint = rawStrand;
+        }
         const outcomesText = formatSampleOutcomes(
           entry.specific_learning_outcomes || "",
           subTitle,
@@ -1525,7 +1547,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         return `<tr>
           <td>${escapeHtml(entry.week_number ?? "")}</td>
           <td>${escapeHtml(entry.lesson_number ?? "")}</td>
-          <td><strong>${escapeHtml(entry.lesson_number === 1 ? strandTitle : "")}</strong></td>
+          <td><strong>${escapeHtml(strandDisplay)}</strong></td>
           <td>${escapeHtml(subTitle)}</td>
           <td>${escapeHtml(outcomesText)}</td>
           <td>${escapeHtml(kiqText)}</td>
@@ -1887,6 +1909,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   );
   const termRoman =
     term === "T1" ? "I" : term === "T2" ? "II" : term === "T3" ? "III" : term;
+
+  let lastRenderedStrand = "";
 
   return (
     <div style={styles.page}>
@@ -2329,6 +2353,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                   <tbody>
                     {entries.map((entry) => {
                       if (entry.is_holiday_or_break) {
+                        lastRenderedStrand = "";
                         return (
                           <tr
                             key={entry.id}
@@ -2358,28 +2383,44 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                       }
 
                       const isEditing = editingEntryId === entry.id;
-                      const subTitle =
-                        entry.sub_strand_title ||
-                        (typeof entry.sub_strand === "object"
-                          ? entry.sub_strand?.title
-                          : entry.sub_strand) ||
-                        "-";
-                      const strandTitle =
-                        entry.strand_title ||
-                        (typeof entry.sub_strand === "object"
-                          ? entry.sub_strand?.strand?.title
-                          : "") ||
-                        currentArea?.name ||
-                        "";
+                      const isOpeningRev =
+                        Number(entry.week_number) === 1 &&
+                        Number(entry.lesson_number) === 1;
+                      const subTitle = isOpeningRev
+                        ? "Revision of Previous Work"
+                        : entry.sub_strand_title ||
+                          (typeof entry.sub_strand === "object"
+                            ? entry.sub_strand?.title
+                            : entry.sub_strand) ||
+                          "-";
+                      const rawStrand = isOpeningRev
+                        ? "REVISION"
+                        : entry.strand_title ||
+                          (typeof entry.sub_strand === "object"
+                            ? entry.sub_strand?.strand?.title
+                            : "") ||
+                          "";
+                      let strandDisplay = "";
+                      if (
+                        rawStrand &&
+                        rawStrand.toLowerCase() !==
+                          lastRenderedStrand.toLowerCase()
+                      ) {
+                        strandDisplay = rawStrand.toUpperCase();
+                        lastRenderedStrand = rawStrand;
+                      }
+
                       const outcomesText = formatSampleOutcomes(
                         entry.specific_learning_outcomes || "",
                         subTitle,
                         currentArea?.name || ""
                       );
-                      const kiqText = formatSampleKeyInquiry(
-                        entry.key_inquiry_questions || "",
-                        subTitle
-                      );
+                      const kiqText = isOpeningRev
+                        ? "Which previous concepts and skills do we need to review to get ready for this term?"
+                        : formatSampleKeyInquiry(
+                            entry.key_inquiry_questions || "",
+                            subTitle
+                          );
                       const expText = formatSampleExperiences(
                         entry.learning_experiences || "",
                         subTitle
@@ -2419,7 +2460,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                               textTransform: "uppercase",
                             }}
                           >
-                            {entry.lesson_number === 1 ? strandTitle : ""}
+                            {strandDisplay}
                           </td>
                           <td style={styles.sampleTd}>{subTitle}</td>
                           <td
@@ -2539,7 +2580,15 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                                     reflection: val,
                                   }));
                                 } else {
-                                  handleInlineReflectionSave(entry.id, val);
+                                  handleInlineReflectionChange(entry.id, val);
+                                }
+                              }}
+                              onBlur={(e) => {
+                                if (!isEditing) {
+                                  handleInlineReflectionSave(
+                                    entry.id,
+                                    e.target.value
+                                  );
                                 }
                               }}
                             />
