@@ -21,6 +21,85 @@ const ALL_CBC_GRADES = [
   "Grade 9",
 ];
 
+// Standardized Kenya KICD Rationalized CBC learning areas & weekly lesson counts
+const RATIONALIZED_CBC_AREAS_BY_LEVEL = {
+  "Pre-Primary": [
+    { name: "Language Activities", lessons_per_week: 5 },
+    { name: "Mathematical Activities", lessons_per_week: 5 },
+    { name: "Environmental Activities", lessons_per_week: 5 },
+    { name: "Creative Activities", lessons_per_week: 6 },
+    { name: "Religious Education Activities", lessons_per_week: 3 },
+  ],
+  "Lower Primary": [
+    { name: "Indigenous Language Activities", lessons_per_week: 2 },
+    { name: "Kiswahili Language Activities / KSL", lessons_per_week: 4 },
+    { name: "English Language Activities", lessons_per_week: 5 },
+    { name: "Mathematical Activities", lessons_per_week: 5 },
+    { name: "Environmental Activities", lessons_per_week: 4 },
+    { name: "Creative Activities", lessons_per_week: 7 },
+    { name: "Religious Education Activities", lessons_per_week: 3 },
+  ],
+  "Upper Primary": [
+    { name: "English", lessons_per_week: 5 },
+    { name: "Kiswahili / Kenyan Sign Language", lessons_per_week: 4 },
+    { name: "Mathematics", lessons_per_week: 5 },
+    { name: "Science and Technology", lessons_per_week: 4 },
+    { name: "Agriculture and Nutrition", lessons_per_week: 4 },
+    { name: "Social Studies", lessons_per_week: 3 },
+    { name: "Creative Arts", lessons_per_week: 6 },
+    { name: "Religious Education", lessons_per_week: 3 },
+  ],
+  "Junior School": [
+    { name: "English", lessons_per_week: 5 },
+    { name: "Kiswahili / Kenyan Sign Language", lessons_per_week: 4 },
+    { name: "Mathematics", lessons_per_week: 5 },
+    { name: "Integrated Science", lessons_per_week: 5 },
+    { name: "Pre-Technical Studies", lessons_per_week: 4 },
+    { name: "Agriculture and Nutrition", lessons_per_week: 4 },
+    { name: "Social Studies", lessons_per_week: 4 },
+    { name: "Creative Arts and Sports", lessons_per_week: 5 },
+    { name: "Religious Education", lessons_per_week: 4 },
+  ],
+};
+
+function normalizeGradeLabel(value = "") {
+  const raw = String(value).trim();
+  if (!raw) return "";
+  const pp = raw.match(/^PP\s*([12])$/i);
+  if (pp) return `PP${pp[1]}`;
+  const gr = raw.match(/^(?:Grade|Grd|G)\s*([1-9])$/i);
+  if (gr) return `Grade ${gr[1]}`;
+  return raw;
+}
+
+function getCbcLevelForGrade(gradeLabel = "") {
+  const g = normalizeGradeLabel(gradeLabel);
+  if (g === "PP1" || g === "PP2") return "Pre-Primary";
+  if (["Grade 1", "Grade 2", "Grade 3"].includes(g)) return "Lower Primary";
+  if (["Grade 4", "Grade 5", "Grade 6"].includes(g)) return "Upper Primary";
+  if (["Grade 7", "Grade 8", "Grade 9"].includes(g)) return "Junior School";
+  return "Junior School";
+}
+
+function getDefaultLessonsPerWeek(
+  gradeLabel = "",
+  areaName = "",
+  rationalizedByLevel = RATIONALIZED_CBC_AREAS_BY_LEVEL
+) {
+  const level = getCbcLevelForGrade(gradeLabel);
+  const catalogList =
+    rationalizedByLevel?.[level] ||
+    RATIONALIZED_CBC_AREAS_BY_LEVEL[level] ||
+    [];
+  const matched = catalogList.find(
+    (item) => item.name.toLowerCase() === String(areaName || "").trim().toLowerCase()
+  );
+  if (matched?.lessons_per_week) {
+    return Number(matched.lessons_per_week);
+  }
+  return 5;
+}
+
 const ROW_STATUSES = [
   { value: "COVERED", label: "Covered as Planned" },
   { value: "PARTIAL", label: "Partially Covered" },
@@ -44,8 +123,8 @@ function getLocalDateString(date = new Date()) {
 function extractGradeFromClassName(className = "") {
   const normalized = String(className).trim();
   if (!normalized) return "";
-  const ppMatch = normalized.match(/\b(PP[12])\b/i);
-  if (ppMatch) return ppMatch[1].toUpperCase();
+  const ppMatch = normalized.match(/\b(PP\s*[12])\b/i);
+  if (ppMatch) return normalizeGradeLabel(ppMatch[1]);
   const gradeMatch = normalized.match(/\bGrade\s*([1-9])\b/i);
   if (gradeMatch) return `Grade ${gradeMatch[1]}`;
   return "";
@@ -122,7 +201,7 @@ function buildLocalLessonDraft(subStrand, areaName, className, schoolName) {
       conclusion_and_reflection:
         "Summarize key takeaways and check learner progress.",
       resources_and_notes:
-        schoolName || "KICD Curriculum Design & Reference Materials",
+        schoolName || "KICD Rationalized Curriculum Design & Reference Materials",
     };
   }
 
@@ -389,9 +468,12 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   const [areas, setAreas] = useState([]);
   const [calendarEvents, setCalendarEvents] = useState([]);
   const [classes, setClasses] = useState([]);
+  const [rationalizedByLevel, setRationalizedByLevel] = useState(
+    RATIONALIZED_CBC_AREAS_BY_LEVEL
+  );
 
-  const [selectedGrade, setSelectedGrade] = useState("");
-  const [selectedAreaId, setSelectedAreaId] = useState("");
+  const [selectedGrade, setSelectedGrade] = useState("Grade 7");
+  const [selectedAreaKey, setSelectedAreaKey] = useState("");
   const [selectedClassroomId, setSelectedClassroomId] = useState("");
   const [academicYear, setAcademicYear] = useState(currentYear);
   const [term, setTerm] = useState("T1");
@@ -404,7 +486,6 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   }));
   const [savingScheme, setSavingScheme] = useState(false);
 
-  // Inline entry editing state
   const [editingEntryId, setEditingEntryId] = useState(null);
   const [entryDraft, setEntryDraft] = useState({
     specific_learning_outcomes: "",
@@ -461,6 +542,16 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         const loadedEvents = catalogData.calendar_events || [];
         let loadedClasses = catalogData.classrooms || [];
 
+        if (
+          catalogData.rationalized_learning_areas &&
+          typeof catalogData.rationalized_learning_areas === "object"
+        ) {
+          setRationalizedByLevel({
+            ...RATIONALIZED_CBC_AREAS_BY_LEVEL,
+            ...catalogData.rationalized_learning_areas,
+          });
+        }
+
         if (!loadedClasses.length) {
           const classData = await apiRequest(`${apiBase}/classes/`).catch(
             () => []
@@ -481,20 +572,15 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
           ? extractGradeFromClassName(firstClass.name)
           : "";
         const initialGrade =
-          inferredGrade || loadedAreas[0]?.grade_label || "Grade 7";
+          inferredGrade ||
+          normalizeGradeLabel(loadedAreas[0]?.grade_label) ||
+          "Grade 7";
 
         if (firstClass) {
           setSelectedClassroomId(String(firstClass.id));
         }
 
         setSelectedGrade(initialGrade);
-        const gradeMatches = loadedAreas.filter(
-          (a) => a.grade_label === initialGrade
-        );
-        const initialArea = gradeMatches[0] || loadedAreas[0] || null;
-        if (initialArea) {
-          setSelectedAreaId(String(initialArea.id));
-        }
 
         const termDates = getDefaultTermDates(currentYear, "T1", loadedEvents);
         setSchemeForm((prev) => ({
@@ -527,7 +613,9 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
 
   const grades = useMemo(() => {
     const catalogGrades = [
-      ...new Set(areas.map((a) => a.grade_label).filter(Boolean)),
+      ...new Set(
+        areas.map((a) => normalizeGradeLabel(a.grade_label)).filter(Boolean)
+      ),
     ];
     const combined = [...new Set([...ALL_CBC_GRADES, ...catalogGrades])];
     return combined.sort((a, b) => {
@@ -540,26 +628,148 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     });
   }, [areas]);
 
-  const filteredAreas = useMemo(() => {
-    if (!selectedGrade) return areas;
-    const exact = areas.filter((a) => a.grade_label === selectedGrade);
-    return exact.length > 0 ? exact : areas;
-  }, [areas, selectedGrade]);
+  const currentLevel = useMemo(
+    () => getCbcLevelForGrade(selectedGrade),
+    [selectedGrade]
+  );
+
+  const levelAreaOptions = useMemo(() => {
+    const normGrade = normalizeGradeLabel(selectedGrade);
+    const levelName = getCbcLevelForGrade(normGrade);
+    const officialEntries =
+      rationalizedByLevel[levelName] ||
+      RATIONALIZED_CBC_AREAS_BY_LEVEL[levelName] ||
+      [];
+
+    const exactGradeDbAreas = areas.filter(
+      (a) => normalizeGradeLabel(a.grade_label) === normGrade
+    );
+
+    const sameLevelDbAreas = areas.filter(
+      (a) =>
+        (a.level_label &&
+          a.level_label.toLowerCase() === levelName.toLowerCase()) ||
+        getCbcLevelForGrade(a.grade_label) === levelName
+    );
+
+    const options = [];
+    const usedIds = new Set();
+
+    exactGradeDbAreas.forEach((dbArea) => {
+      usedIds.add(dbArea.id);
+      options.push({
+        key: `db:${dbArea.id}`,
+        id: dbArea.id,
+        name: dbArea.name,
+        grade_label: normGrade,
+        level_label: levelName,
+        strands: dbArea.strands || [],
+        lessons_per_week: getDefaultLessonsPerWeek(
+          normGrade,
+          dbArea.name,
+          rationalizedByLevel
+        ),
+      });
+    });
+
+    officialEntries.forEach((officialItem) => {
+      const officialName =
+        typeof officialItem === "string" ? officialItem : officialItem.name;
+      const officialLessons =
+        typeof officialItem === "object" && officialItem.lessons_per_week
+          ? Number(officialItem.lessons_per_week)
+          : getDefaultLessonsPerWeek(normGrade, officialName, rationalizedByLevel);
+
+      const alreadyPresent = options.some(
+        (opt) => opt.name.toLowerCase() === officialName.toLowerCase()
+      );
+      if (alreadyPresent) return;
+
+      const levelFallbackDb = sameLevelDbAreas.find(
+        (a) => a.name.toLowerCase() === officialName.toLowerCase()
+      );
+
+      if (levelFallbackDb) {
+        options.push({
+          key: `db:${levelFallbackDb.id}`,
+          id: levelFallbackDb.id,
+          name: officialName,
+          grade_label: normGrade,
+          level_label: levelName,
+          strands: levelFallbackDb.strands || [],
+          lessons_per_week: officialLessons,
+        });
+      } else {
+        options.push({
+          key: `rationalized:${levelName}:${officialName}`,
+          id: null,
+          name: officialName,
+          grade_label: normGrade,
+          level_label: levelName,
+          strands: [],
+          lessons_per_week: officialLessons,
+        });
+      }
+    });
+
+    sameLevelDbAreas.forEach((dbArea) => {
+      if (usedIds.has(dbArea.id)) return;
+      const existsByName = options.some(
+        (opt) => opt.name.toLowerCase() === dbArea.name.toLowerCase()
+      );
+      if (!existsByName) {
+        options.push({
+          key: `db:${dbArea.id}`,
+          id: dbArea.id,
+          name: dbArea.name,
+          grade_label: normGrade,
+          level_label: levelName,
+          strands: dbArea.strands || [],
+          lessons_per_week: getDefaultLessonsPerWeek(
+            normGrade,
+            dbArea.name,
+            rationalizedByLevel
+          ),
+        });
+      }
+    });
+
+    return options;
+  }, [areas, selectedGrade, rationalizedByLevel]);
 
   useEffect(() => {
-    if (!filteredAreas.length) return;
-    const stillValid = filteredAreas.some(
-      (a) => String(a.id) === String(selectedAreaId)
+    if (!levelAreaOptions.length) {
+      setSelectedAreaKey("");
+      return;
+    }
+    const stillValid = levelAreaOptions.some(
+      (opt) => opt.key === selectedAreaKey
     );
     if (!stillValid) {
-      setSelectedAreaId(String(filteredAreas[0].id));
+      const firstOpt = levelAreaOptions[0];
+      setSelectedAreaKey(firstOpt.key);
+      setSchemeForm((prev) => ({
+        ...prev,
+        lessons_per_week:
+          firstOpt.lessons_per_week ||
+          getDefaultLessonsPerWeek(
+            selectedGrade,
+            firstOpt.name,
+            rationalizedByLevel
+          ),
+      }));
     }
-  }, [filteredAreas, selectedAreaId]);
+  }, [levelAreaOptions, selectedAreaKey, selectedGrade, rationalizedByLevel]);
 
   const currentArea = useMemo(
-    () => areas.find((a) => String(a.id) === String(selectedAreaId)) || null,
-    [areas, selectedAreaId]
+    () =>
+      levelAreaOptions.find((opt) => opt.key === selectedAreaKey) ||
+      levelAreaOptions[0] ||
+      null,
+    [levelAreaOptions, selectedAreaKey]
   );
+
+  const selectedAreaId = currentArea?.id ? String(currentArea.id) : "";
 
   const currentClass = useMemo(
     () =>
@@ -587,18 +797,35 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     const inferred = chosen ? extractGradeFromClassName(chosen.name) : "";
     if (inferred) {
       setSelectedGrade(inferred);
-      const matching = areas.filter((a) => a.grade_label === inferred);
-      if (matching[0]) {
-        setSelectedAreaId(String(matching[0].id));
-      }
+      setLessonForm((prev) => ({ ...prev, sub_strand_id: "" }));
+      setRowForm((prev) => ({ ...prev, sub_strand_id: "" }));
+      setProgressSubStrandId("");
     }
   }
 
   function handleGradeChange(nextGrade) {
-    setSelectedGrade(nextGrade);
-    const matching = areas.filter((a) => a.grade_label === nextGrade);
-    const nextArea = matching[0] || areas[0] || null;
-    setSelectedAreaId(nextArea ? String(nextArea.id) : "");
+    setSelectedGrade(normalizeGradeLabel(nextGrade));
+    setSelectedAreaKey("");
+    setLessonForm((prev) => ({ ...prev, sub_strand_id: "" }));
+    setRowForm((prev) => ({ ...prev, sub_strand_id: "" }));
+    setProgressSubStrandId("");
+  }
+
+  function handleAreaDropdownChange(nextKey) {
+    setSelectedAreaKey(nextKey);
+    const chosen = levelAreaOptions.find((opt) => opt.key === nextKey);
+    if (chosen) {
+      setSchemeForm((prev) => ({
+        ...prev,
+        lessons_per_week:
+          chosen.lessons_per_week ||
+          getDefaultLessonsPerWeek(
+            selectedGrade,
+            chosen.name,
+            rationalizedByLevel
+          ),
+      }));
+    }
     setLessonForm((prev) => ({ ...prev, sub_strand_id: "" }));
     setRowForm((prev) => ({ ...prev, sub_strand_id: "" }));
     setProgressSubStrandId("");
@@ -629,7 +856,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         prev.remarks ||
         (found.learning_outcomes
           ? `Outcome focus: ${found.learning_outcomes}`
-          : "Completed per CBC sub-strand plan."),
+          : "Completed per KICD rationalized sub-strand plan."),
     }));
   }
 
@@ -646,6 +873,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         body: JSON.stringify({
           classroom: selectedClassroomId ? Number(selectedClassroomId) : null,
           area: selectedAreaId ? Number(selectedAreaId) : null,
+          area_name: currentArea?.name || "",
+          grade_label: selectedGrade,
           sub_strand: chosenSub ? Number(chosenSub.id) : null,
           duration_minutes: Number(lessonForm.duration_minutes) || 35,
           school_name: schoolName,
@@ -660,8 +889,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         showNotice(
           "success",
           res.ai_assisted
-            ? "AI drafted lesson activities from KICD sub-strand outcomes."
-            : "Populated structured CBC lesson draft from KICD sub-strand data."
+            ? "AI drafted lesson activities from KICD rationalized outcomes."
+            : "Populated structured KICD CBC lesson draft."
         );
       }
     } catch {
@@ -676,14 +905,20 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         sub_strand_id: chosenSub ? String(chosenSub.id) : prev.sub_strand_id,
         ...drafted,
       }));
-      showNotice("success", "Populated lesson plan from KICD sub-strand data.");
+      showNotice("success", "Populated lesson plan from CBC sub-strand data.");
     } finally {
       setDraftingAi(false);
     }
   }
 
   useEffect(() => {
-    if (!selectedAreaId) return;
+    if (!selectedAreaId) {
+      setSchemes([]);
+      setActiveScheme(null);
+      setLessonPlans([]);
+      setRecordsOfWork([]);
+      return;
+    }
     let active = true;
 
     async function loadWorkflowData() {
@@ -733,7 +968,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   }, [apiBase, selectedAreaId, selectedClassroomId, academicYear, term]);
 
   useEffect(() => {
-    if (!selectedClassroomId || !selectedAreaId) {
+    if (!selectedClassroomId || !currentArea) {
       setStudents([]);
       return;
     }
@@ -742,10 +977,10 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     async function loadRoster() {
       const params = new URLSearchParams({
         classroom: selectedClassroomId,
-        area: selectedAreaId,
         term,
         year: String(academicYear),
       });
+      if (selectedAreaId) params.set("area", selectedAreaId);
       if (progressSubStrandId) params.set("sub_strand", progressSubStrandId);
 
       try {
@@ -784,6 +1019,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     apiBase,
     selectedClassroomId,
     selectedAreaId,
+    currentArea,
     progressSubStrandId,
     term,
     academicYear,
@@ -801,23 +1037,30 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
 
   async function handleCreateScheme(e) {
     e.preventDefault();
-    if (!selectedAreaId || !selectedClassroomId) {
+    if (!selectedClassroomId || !currentArea) {
       showNotice("error", "Please select a class and a learning area.");
       return;
     }
     setSavingScheme(true);
     try {
+      const payload = {
+        classroom: Number(selectedClassroomId),
+        academic_year: Number(academicYear),
+        term,
+        start_date: schemeForm.start_date,
+        end_date: schemeForm.end_date,
+        lessons_per_week: Number(schemeForm.lessons_per_week) || 5,
+      };
+      if (selectedAreaId) {
+        payload.area = Number(selectedAreaId);
+      } else {
+        payload.area_name = currentArea.name;
+        payload.grade_label = selectedGrade;
+      }
+
       const created = await apiRequest(`${apiBase}/tools/schemes/`, {
         method: "POST",
-        body: JSON.stringify({
-          classroom: Number(selectedClassroomId),
-          area: Number(selectedAreaId),
-          academic_year: Number(academicYear),
-          term,
-          start_date: schemeForm.start_date,
-          end_date: schemeForm.end_date,
-          lessons_per_week: Number(schemeForm.lessons_per_week) || 5,
-        }),
+        body: JSON.stringify(payload),
       });
       setActiveScheme(created);
       setEditingEntryId(null);
@@ -825,6 +1068,22 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         created,
         ...prev.filter((s) => s.id !== created.id),
       ]);
+      if (created.area && !selectedAreaId) {
+        setAreas((prev) => {
+          if (prev.some((a) => a.id === created.area)) return prev;
+          return [
+            ...prev,
+            {
+              id: created.area,
+              name: currentArea.name,
+              grade_label: selectedGrade,
+              level_label: currentLevel,
+              strands: [],
+            },
+          ];
+        });
+        setSelectedAreaKey(`db:${created.area}`);
+      }
       showNotice(
         "success",
         `Generated scheme${planTitle ? ` "${planTitle}"` : ""} with calendar breaks applied.`
@@ -935,7 +1194,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     const subtitleParts = [
       schoolName.trim(),
       currentClass?.name,
-      currentArea ? `${currentArea.name} (${currentArea.grade_label})` : "",
+      currentArea ? `${currentArea.name} (${selectedGrade})` : "",
       `${term} ${academicYear}`,
     ].filter(Boolean);
 
@@ -1063,7 +1322,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       ]),
     ];
     downloadCsvFile(
-      `lesson-plans-${currentArea?.grade_label || "cbc"}-${term}-${academicYear}.csv`.toLowerCase(),
+      `lesson-plans-${selectedGrade || "cbc"}-${term}-${academicYear}.csv`.toLowerCase(),
       rows
     );
     showNotice("success", "Exported lesson plans to CSV.");
@@ -1080,7 +1339,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     const subtitleParts = [
       schoolName.trim(),
       currentClass?.name,
-      currentArea ? `${currentArea.name} (${currentArea.grade_label})` : "",
+      currentArea ? `${currentArea.name} (${selectedGrade})` : "",
       `${term} ${academicYear}`,
     ].filter(Boolean);
 
@@ -1106,7 +1365,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
 
   async function handleCreateRecordOfWork(e) {
     e.preventDefault();
-    if (!selectedAreaId || !selectedClassroomId) {
+    if (!selectedClassroomId || !currentArea) {
       showNotice("error", "Please select a class and a learning area.");
       return;
     }
@@ -1120,23 +1379,31 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         chosenSub?.title ||
         currentArea?.name ||
         "Sub-Strand Lesson";
+
+      const payload = {
+        classroom: Number(selectedClassroomId),
+        sub_strand: rowForm.sub_strand_id
+          ? Number(rowForm.sub_strand_id)
+          : null,
+        date_taught: rowForm.date_taught,
+        topic_or_work_done: topicValue,
+        status: rowForm.status,
+        remarks:
+          rowForm.remarks ||
+          (chosenSub?.learning_outcomes
+            ? `Outcomes addressed: ${chosenSub.learning_outcomes}`
+            : ""),
+      };
+      if (selectedAreaId) {
+        payload.area = Number(selectedAreaId);
+      } else {
+        payload.area_name = currentArea.name;
+        payload.grade_label = selectedGrade;
+      }
+
       const created = await apiRequest(`${apiBase}/tools/records-of-work/`, {
         method: "POST",
-        body: JSON.stringify({
-          classroom: Number(selectedClassroomId),
-          area: Number(selectedAreaId),
-          sub_strand: rowForm.sub_strand_id
-            ? Number(rowForm.sub_strand_id)
-            : null,
-          date_taught: rowForm.date_taught,
-          topic_or_work_done: topicValue,
-          status: rowForm.status,
-          remarks:
-            rowForm.remarks ||
-            (chosenSub?.learning_outcomes
-              ? `Outcomes addressed: ${chosenSub.learning_outcomes}`
-              : ""),
-        }),
+        body: JSON.stringify(payload),
       });
       setRecordsOfWork((prev) => [created, ...prev]);
       setRowForm((prev) => ({ ...prev, topic_or_work_done: "", remarks: "" }));
@@ -1175,7 +1442,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       ]),
     ];
     downloadCsvFile(
-      `records-of-work-${currentArea?.grade_label || "cbc"}-${term}-${academicYear}.csv`.toLowerCase(),
+      `records-of-work-${selectedGrade || "cbc"}-${term}-${academicYear}.csv`.toLowerCase(),
       rows
     );
     showNotice("success", "Exported records of work to CSV.");
@@ -1227,7 +1494,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
 
   async function handleSaveLearnerProgress(e) {
     e.preventDefault();
-    if (!selectedAreaId || !selectedClassroomId) {
+    if (!selectedClassroomId || !currentArea) {
       showNotice("error", "Please select a class and a learning area.");
       return;
     }
@@ -1251,16 +1518,23 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         };
       });
 
+      const payload = {
+        classroom: Number(selectedClassroomId),
+        sub_strand: progressSubStrandId ? Number(progressSubStrandId) : null,
+        term,
+        academic_year: Number(academicYear),
+        records,
+      };
+      if (selectedAreaId) {
+        payload.area = Number(selectedAreaId);
+      } else {
+        payload.area_name = currentArea.name;
+        payload.grade_label = selectedGrade;
+      }
+
       await apiRequest(`${apiBase}/tools/learner-progress/`, {
         method: "POST",
-        body: JSON.stringify({
-          classroom: Number(selectedClassroomId),
-          area: Number(selectedAreaId),
-          sub_strand: progressSubStrandId ? Number(progressSubStrandId) : null,
-          term,
-          academic_year: Number(academicYear),
-          records,
-        }),
+        body: JSON.stringify(payload),
       });
       showNotice("success", `Saved progress for ${records.length} learner(s).`);
     } catch (err) {
@@ -1292,13 +1566,15 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     <div style={styles.page}>
       <div style={styles.headerCard}>
         <div>
-          <span style={styles.badge}>CBC Curriculum Suite • PP1-Grade 9</span>
+          <span style={styles.badge}>
+            KICD Rationalized CBC • {currentLevel} ({selectedGrade})
+          </span>
           <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>
             Teacher Planning & Assessment Tools
           </h2>
           <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748b" }}>
-            Automated schemes, lesson plans, records of work, and learner
-            progress with minimal manual typing.
+            Standardized CBC schemes, lesson plans, records of work, and
+            learner progress aligned with KICD rationalized learning areas.
           </p>
         </div>
 
@@ -1421,7 +1697,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
           </label>
 
           <label style={styles.field}>
-            <span>Grade Level</span>
+            <span>Grade Level ({currentLevel})</span>
             <select
               style={styles.control}
               value={selectedGrade}
@@ -1429,27 +1705,22 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             >
               {grades.map((g) => (
                 <option key={g} value={g}>
-                  {g}
+                  {g} ({getCbcLevelForGrade(g)})
                 </option>
               ))}
             </select>
           </label>
 
           <label style={styles.field}>
-            <span>Learning Area</span>
+            <span>Learning Area ({currentLevel})</span>
             <select
               style={styles.control}
-              value={selectedAreaId}
-              onChange={(e) => {
-                setSelectedAreaId(e.target.value);
-                setLessonForm((prev) => ({ ...prev, sub_strand_id: "" }));
-                setRowForm((prev) => ({ ...prev, sub_strand_id: "" }));
-                setProgressSubStrandId("");
-              }}
+              value={selectedAreaKey}
+              onChange={(e) => handleAreaDropdownChange(e.target.value)}
             >
-              {filteredAreas.map((area) => (
-                <option key={area.id} value={area.id}>
-                  {area.name} ({area.grade_label})
+              {levelAreaOptions.map((area) => (
+                <option key={area.key} value={area.key}>
+                  {area.name} ({selectedGrade})
                 </option>
               ))}
             </select>
@@ -1540,12 +1811,12 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                   style={{
                     ...styles.primaryBtn,
                     opacity:
-                      savingScheme || !selectedClassroomId || !selectedAreaId
+                      savingScheme || !selectedClassroomId || !currentArea
                         ? 0.55
                         : 1,
                   }}
                   disabled={
-                    savingScheme || !selectedClassroomId || !selectedAreaId
+                    savingScheme || !selectedClassroomId || !currentArea
                   }
                 >
                   {savingScheme ? "Generating..." : "Generate Scheme"}
