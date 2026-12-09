@@ -7,17 +7,48 @@ const CBC_RATINGS = [
   { code: "BE", label: "Below Expectations" },
 ];
 
+const ALL_CBC_GRADES = [
+  "PP1",
+  "PP2",
+  "Grade 1",
+  "Grade 2",
+  "Grade 3",
+  "Grade 4",
+  "Grade 5",
+  "Grade 6",
+  "Grade 7",
+  "Grade 8",
+  "Grade 9",
+];
+
 const ROW_STATUSES = [
   { value: "COVERED", label: "Covered as Planned" },
   { value: "PARTIAL", label: "Partially Covered" },
   { value: "CARRIED_FORWARD", label: "Carried Forward" },
 ];
 
+const RATING_STYLES = {
+  EE: { bg: "#dcfce7", color: "#166534", border: "#86efac" },
+  ME: { bg: "#e0e7ff", color: "#3730a3", border: "#a5b4fc" },
+  AE: { bg: "#fef3c7", color: "#92400e", border: "#fcd34d" },
+  BE: { bg: "#fee2e2", color: "#991b1b", border: "#fca5a5" },
+};
+
 function getLocalDateString(date = new Date()) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function extractGradeFromClassName(className = "") {
+  const normalized = String(className).trim();
+  if (!normalized) return "";
+  const ppMatch = normalized.match(/\b(PP[12])\b/i);
+  if (ppMatch) return ppMatch[1].toUpperCase();
+  const gradeMatch = normalized.match(/\bGrade\s*([1-9])\b/i);
+  if (gradeMatch) return `Grade ${gradeMatch[1]}`;
+  return "";
 }
 
 function getDefaultTermDates(year, term, calendarEvents = []) {
@@ -47,6 +78,7 @@ function getAuthHeaders() {
   const token =
     localStorage.getItem("token") ||
     localStorage.getItem("access_token") ||
+    localStorage.getItem("access") ||
     localStorage.getItem("authToken");
   if (token) {
     headers.Authorization =
@@ -65,6 +97,9 @@ async function apiRequest(url, options = {}) {
       ...(options.headers || {}),
     },
   });
+  if (res.status === 204) {
+    return {};
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const message =
@@ -77,6 +112,269 @@ async function apiRequest(url, options = {}) {
   return data;
 }
 
+function buildLocalLessonDraft(subStrand, areaName, className, schoolName) {
+  if (!subStrand) {
+    return {
+      learning_objectives: `Learners demonstrate competence in ${areaName || "the learning area"} for ${className || "the class"}.`,
+      introduction: "Recap prior lesson and pose the key inquiry question.",
+      lesson_development:
+        "Guided learner activities, pair/group discussion, and formative observation.",
+      conclusion_and_reflection:
+        "Summarize key takeaways and check learner progress.",
+      resources_and_notes:
+        schoolName || "KICD Curriculum Design & Reference Materials",
+    };
+  }
+
+  return {
+    learning_objectives:
+      subStrand.learning_outcomes ||
+      `By the end of the lesson, learners should be able to apply ${subStrand.title}.`,
+    introduction: subStrand.key_inquiry_questions
+      ? `Key Inquiry Question: ${subStrand.key_inquiry_questions}`
+      : `Focus Sub-Strand: ${subStrand.title} (${subStrand.strand_title || areaName}).`,
+    lesson_development:
+      subStrand.suggested_activities ||
+      `Engage learners in structured activities on ${subStrand.title} with peer support and teacher observation.`,
+    conclusion_and_reflection: `Review key points on ${subStrand.title} and record learner reflections.`,
+    resources_and_notes: schoolName
+      ? `${schoolName} - ${subStrand.strand_title || areaName}`
+      : subStrand.strand_title || areaName || "",
+  };
+}
+
+function escapeCsvCell(value) {
+  const str = String(value ?? "");
+  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function downloadCsvFile(filename, rows) {
+  const csvContent = rows
+    .map((row) => row.map(escapeCsvCell).join(","))
+    .join("\r\n");
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.setAttribute("download", filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function openPrintableDocument(title, subtitle, bodyHtml) {
+  const printWindow = window.open("", "_blank", "width=960,height=720");
+  if (!printWindow) {
+    throw new Error("Pop-up blocked. Please allow pop-ups to print.");
+  }
+  printWindow.document.write(`<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>${escapeHtml(title)}</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #0f172a;
+        margin: 28px;
+        line-height: 1.45;
+      }
+      h1 {
+        margin: 0 0 4px;
+        font-size: 20px;
+      }
+      .meta {
+        color: #475569;
+        font-size: 13px;
+        margin-bottom: 18px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+      th, td {
+        border: 1px solid #cbd5e1;
+        padding: 8px 10px;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        background: #f1f5f9;
+        font-weight: 700;
+      }
+      .break-row {
+        background: #fef9c3;
+      }
+      .plan-card {
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        padding: 14px;
+        margin-bottom: 14px;
+        page-break-inside: avoid;
+      }
+      .plan-card h2 {
+        margin: 0 0 8px;
+        font-size: 15px;
+      }
+      .plan-field {
+        margin-bottom: 6px;
+        font-size: 13px;
+      }
+      @media print {
+        body {
+          margin: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>${escapeHtml(title)}</h1>
+    <div class="meta">${escapeHtml(subtitle)}</div>
+    ${bodyHtml}
+    <script>
+      window.onload = function () {
+        window.print();
+      };
+    </script>
+  </body>
+</html>`);
+  printWindow.document.close();
+}
+
+const styles = {
+  page: {
+    padding: 20,
+    display: "flex",
+    flexDirection: "column",
+    gap: 18,
+    maxWidth: 1200,
+    margin: "0 auto",
+    fontFamily:
+      "system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+    color: "#1e1b4b",
+  },
+  headerCard: {
+    background: "#ffffff",
+    border: "1px solid #e2e8f0",
+    borderRadius: 14,
+    padding: "18px 20px",
+    boxShadow: "0 1px 3px rgba(15, 23, 42, 0.05)",
+    display: "flex",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 12,
+  },
+  badge: {
+    display: "inline-block",
+    fontSize: 11,
+    fontWeight: 700,
+    letterSpacing: "0.04em",
+    textTransform: "uppercase",
+    padding: "4px 10px",
+    borderRadius: 999,
+    background: "#f3e8ff",
+    color: "#5b21b6",
+    marginBottom: 6,
+  },
+  card: {
+    background: "#ffffff",
+    border: "1px solid #e2e8f0",
+    borderRadius: 14,
+    padding: 18,
+    boxShadow: "0 1px 3px rgba(15, 23, 42, 0.04)",
+  },
+  grid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(185px, 1fr))",
+    gap: 14,
+  },
+  field: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 6,
+    fontSize: 13,
+    fontWeight: 600,
+    color: "#334155",
+  },
+  control: {
+    padding: "9px 11px",
+    borderRadius: 9,
+    border: "1px solid #cbd5e1",
+    background: "#ffffff",
+    color: "#0f172a",
+    fontSize: 13,
+    fontWeight: 500,
+    outline: "none",
+  },
+  primaryBtn: {
+    padding: "10px 16px",
+    borderRadius: 9,
+    border: "none",
+    background: "#1e1b4b",
+    color: "#ffffff",
+    fontSize: 13,
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  secondaryBtn: {
+    padding: "8px 13px",
+    borderRadius: 9,
+    border: "1px solid #cbd5e1",
+    background: "#f8fafc",
+    color: "#1e1b4b",
+    fontSize: 12,
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  dangerBtn: {
+    padding: "6px 10px",
+    borderRadius: 8,
+    border: "1px solid #fecaca",
+    background: "#fef2f2",
+    color: "#991b1b",
+    fontSize: 12,
+    fontWeight: 700,
+    cursor: "pointer",
+  },
+  tableWrap: {
+    overflowX: "auto",
+    border: "1px solid #e2e8f0",
+    borderRadius: 12,
+  },
+  table: {
+    width: "100%",
+    borderCollapse: "collapse",
+    fontSize: 13,
+  },
+  th: {
+    textAlign: "left",
+    padding: "11px 12px",
+    background: "#f8fafc",
+    color: "#334155",
+    fontWeight: 700,
+    borderBottom: "1px solid #e2e8f0",
+    whiteSpace: "nowrap",
+  },
+  td: {
+    padding: "10px 12px",
+    borderBottom: "1px solid #f1f5f9",
+    verticalAlign: "top",
+    color: "#1e293b",
+  },
+};
+
 export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   const todayStr = useMemo(() => getLocalDateString(), []);
   const currentYear = useMemo(() => new Date().getFullYear(), []);
@@ -85,19 +383,19 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [banner, setBanner] = useState(null);
 
-  // Catalog & classes
+  const [schoolName, setSchoolName] = useState("");
+  const [planTitle, setPlanTitle] = useState("");
+
   const [areas, setAreas] = useState([]);
   const [calendarEvents, setCalendarEvents] = useState([]);
   const [classes, setClasses] = useState([]);
 
-  // Shared filters
   const [selectedGrade, setSelectedGrade] = useState("");
   const [selectedAreaId, setSelectedAreaId] = useState("");
   const [selectedClassroomId, setSelectedClassroomId] = useState("");
   const [academicYear, setAcademicYear] = useState(currentYear);
   const [term, setTerm] = useState("T1");
 
-  // Schemes state
   const [schemes, setSchemes] = useState([]);
   const [activeScheme, setActiveScheme] = useState(null);
   const [schemeForm, setSchemeForm] = useState(() => ({
@@ -106,7 +404,15 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   }));
   const [savingScheme, setSavingScheme] = useState(false);
 
-  // Lesson plans state
+  // Inline entry editing state
+  const [editingEntryId, setEditingEntryId] = useState(null);
+  const [entryDraft, setEntryDraft] = useState({
+    specific_learning_outcomes: "",
+    learning_experiences: "",
+    assessment_method: "",
+  });
+  const [savingEntryId, setSavingEntryId] = useState(null);
+
   const [lessonPlans, setLessonPlans] = useState([]);
   const [lessonForm, setLessonForm] = useState(() => ({
     sub_strand_id: "",
@@ -119,8 +425,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     resources_and_notes: "",
   }));
   const [savingLesson, setSavingLesson] = useState(false);
+  const [draftingAi, setDraftingAi] = useState(false);
 
-  // Records of work state
   const [recordsOfWork, setRecordsOfWork] = useState([]);
   const [rowForm, setRowForm] = useState(() => ({
     sub_strand_id: "",
@@ -131,63 +437,75 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   }));
   const [savingRow, setSavingRow] = useState(false);
 
-  // Learner progress state
   const [students, setStudents] = useState([]);
   const [progressSubStrandId, setProgressSubStrandId] = useState("");
   const [progressDrafts, setProgressDrafts] = useState({});
+  const [bulkRating, setBulkRating] = useState("ME");
   const [savingProgress, setSavingProgress] = useState(false);
 
   function showNotice(type, text) {
     setBanner({ type, text });
   }
 
-  // Load catalog + classes on mount
   useEffect(() => {
     let mounted = true;
     async function init() {
       setLoadingCatalog(true);
       try {
-        const [catalogData, classData] = await Promise.all([
-          apiRequest(`${apiBase}/tools/catalog/`),
-          apiRequest(`${apiBase}/classes/`).catch(() => []),
-        ]);
+        const catalogData = await apiRequest(`${apiBase}/tools/catalog/`);
         if (!mounted) return;
 
         const loadedAreas = Array.isArray(catalogData)
           ? catalogData
           : catalogData.curriculum_areas || [];
         const loadedEvents = catalogData.calendar_events || [];
-        const loadedClasses = Array.isArray(classData)
-          ? classData
-          : classData.classes || classData.results || [];
+        let loadedClasses = catalogData.classrooms || [];
+
+        if (!loadedClasses.length) {
+          const classData = await apiRequest(`${apiBase}/classes/`).catch(
+            () => []
+          );
+          loadedClasses = Array.isArray(classData)
+            ? classData
+            : classData.classes || classData.results || [];
+        }
+
+        if (!mounted) return;
 
         setAreas(loadedAreas);
         setCalendarEvents(loadedEvents);
         setClasses(loadedClasses);
 
-        const termDates = getDefaultTermDates(academicYear, term, loadedEvents);
+        const firstClass = loadedClasses[0] || null;
+        const inferredGrade = firstClass
+          ? extractGradeFromClassName(firstClass.name)
+          : "";
+        const initialGrade =
+          inferredGrade || loadedAreas[0]?.grade_label || "Grade 7";
+
+        if (firstClass) {
+          setSelectedClassroomId(String(firstClass.id));
+        }
+
+        setSelectedGrade(initialGrade);
+        const gradeMatches = loadedAreas.filter(
+          (a) => a.grade_label === initialGrade
+        );
+        const initialArea = gradeMatches[0] || loadedAreas[0] || null;
+        if (initialArea) {
+          setSelectedAreaId(String(initialArea.id));
+        }
+
+        const termDates = getDefaultTermDates(currentYear, "T1", loadedEvents);
         setSchemeForm((prev) => ({
           ...prev,
           start_date: termDates.start_date,
           end_date: termDates.end_date,
         }));
-
-        if (loadedClasses.length > 0) {
-          const firstClass = loadedClasses[0];
-          setSelectedClassroomId(String(firstClass.id));
-          setStudents(firstClass.students || []);
-        }
-
-        if (loadedAreas.length > 0) {
-          const defaultGrade = loadedAreas[0].grade_label;
-          const gradeAreas = loadedAreas.filter((a) => a.grade_label === defaultGrade);
-          setSelectedGrade(defaultGrade);
-          if (gradeAreas[0]) {
-            setSelectedAreaId(String(gradeAreas[0].id));
-          }
-        }
       } catch (err) {
-        if (mounted) showNotice("error", `Failed to load catalog: ${err.message}`);
+        if (mounted) {
+          showNotice("error", `Failed to load catalog: ${err.message}`);
+        }
       } finally {
         if (mounted) setLoadingCatalog(false);
       }
@@ -196,9 +514,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     return () => {
       mounted = false;
     };
-  }, [apiBase]);
+  }, [apiBase, currentYear]);
 
-  // Sync default scheme start/end dates when academicYear, term, or calendarEvents change
   useEffect(() => {
     const termDates = getDefaultTermDates(academicYear, term, calendarEvents);
     setSchemeForm((prev) => ({
@@ -208,41 +525,14 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     }));
   }, [academicYear, term, calendarEvents]);
 
-  // Update student list if classroom object includes students
-  useEffect(() => {
-    const cls = classes.find((c) => String(c.id) === String(selectedClassroomId));
-    if (cls && Array.isArray(cls.students)) {
-      setStudents(cls.students);
-      const nextDrafts = {};
-      cls.students.forEach((st) => {
-        nextDrafts[st.id] = {
-          rating_or_level: "ME",
-          score_percent: "",
-          teacher_comment: "",
-        };
-      });
-      setProgressDrafts(nextDrafts);
-    }
-  }, [selectedClassroomId, classes]);
-
   const grades = useMemo(() => {
-    const order = [
-      "PP1",
-      "PP2",
-      "Grade 1",
-      "Grade 2",
-      "Grade 3",
-      "Grade 4",
-      "Grade 5",
-      "Grade 6",
-      "Grade 7",
-      "Grade 8",
-      "Grade 9",
+    const catalogGrades = [
+      ...new Set(areas.map((a) => a.grade_label).filter(Boolean)),
     ];
-    const unique = [...new Set(areas.map((a) => a.grade_label).filter(Boolean))];
-    return unique.sort((a, b) => {
-      const ia = order.indexOf(a);
-      const ib = order.indexOf(b);
+    const combined = [...new Set([...ALL_CBC_GRADES, ...catalogGrades])];
+    return combined.sort((a, b) => {
+      const ia = ALL_CBC_GRADES.indexOf(a);
+      const ib = ALL_CBC_GRADES.indexOf(b);
       if (ia === -1 && ib === -1) return a.localeCompare(b);
       if (ia === -1) return 1;
       if (ib === -1) return -1;
@@ -252,12 +542,29 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
 
   const filteredAreas = useMemo(() => {
     if (!selectedGrade) return areas;
-    return areas.filter((a) => a.grade_label === selectedGrade);
+    const exact = areas.filter((a) => a.grade_label === selectedGrade);
+    return exact.length > 0 ? exact : areas;
   }, [areas, selectedGrade]);
+
+  useEffect(() => {
+    if (!filteredAreas.length) return;
+    const stillValid = filteredAreas.some(
+      (a) => String(a.id) === String(selectedAreaId)
+    );
+    if (!stillValid) {
+      setSelectedAreaId(String(filteredAreas[0].id));
+    }
+  }, [filteredAreas, selectedAreaId]);
 
   const currentArea = useMemo(
     () => areas.find((a) => String(a.id) === String(selectedAreaId)) || null,
     [areas, selectedAreaId]
+  );
+
+  const currentClass = useMemo(
+    () =>
+      classes.find((c) => String(c.id) === String(selectedClassroomId)) || null,
+    [classes, selectedClassroomId]
   );
 
   const subStrands = useMemo(() => {
@@ -274,10 +581,24 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     return list;
   }, [currentArea]);
 
+  function handleClassChange(nextClassId) {
+    setSelectedClassroomId(nextClassId);
+    const chosen = classes.find((c) => String(c.id) === String(nextClassId));
+    const inferred = chosen ? extractGradeFromClassName(chosen.name) : "";
+    if (inferred) {
+      setSelectedGrade(inferred);
+      const matching = areas.filter((a) => a.grade_label === inferred);
+      if (matching[0]) {
+        setSelectedAreaId(String(matching[0].id));
+      }
+    }
+  }
+
   function handleGradeChange(nextGrade) {
     setSelectedGrade(nextGrade);
     const matching = areas.filter((a) => a.grade_label === nextGrade);
-    setSelectedAreaId(matching[0] ? String(matching[0].id) : "");
+    const nextArea = matching[0] || areas[0] || null;
+    setSelectedAreaId(nextArea ? String(nextArea.id) : "");
     setLessonForm((prev) => ({ ...prev, sub_strand_id: "" }));
     setRowForm((prev) => ({ ...prev, sub_strand_id: "" }));
     setProgressSubStrandId("");
@@ -285,49 +606,123 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
 
   function applySubStrandDefaults(subStrandId) {
     const found = subStrands.find((s) => String(s.id) === String(subStrandId));
-    if (!found) return;
+    if (!found) {
+      setLessonForm((prev) => ({ ...prev, sub_strand_id: subStrandId }));
+      return;
+    }
+    const drafted = buildLocalLessonDraft(
+      found,
+      currentArea?.name,
+      currentClass?.name,
+      schoolName
+    );
     setLessonForm((prev) => ({
       ...prev,
       sub_strand_id: String(subStrandId),
-      learning_objectives: found.learning_outcomes || prev.learning_objectives,
-      introduction: found.key_inquiry_questions
-        ? `Key Inquiry Question: ${found.key_inquiry_questions}`
-        : prev.introduction,
-      lesson_development: found.suggested_activities || prev.lesson_development,
+      ...drafted,
+    }));
+    setRowForm((prev) => ({
+      ...prev,
+      sub_strand_id: String(subStrandId),
+      topic_or_work_done: prev.topic_or_work_done || found.title,
+      remarks:
+        prev.remarks ||
+        (found.learning_outcomes
+          ? `Outcome focus: ${found.learning_outcomes}`
+          : "Completed per CBC sub-strand plan."),
     }));
   }
 
-  // Load schemes, lesson plans, and records of work when filters change
+  async function handleAiDraftLesson() {
+    const chosenSub =
+      subStrands.find((s) => String(s.id) === String(lessonForm.sub_strand_id)) ||
+      subStrands[0] ||
+      null;
+
+    setDraftingAi(true);
+    try {
+      const res = await apiRequest(`${apiBase}/tools/lesson-plans/ai-draft/`, {
+        method: "POST",
+        body: JSON.stringify({
+          classroom: selectedClassroomId ? Number(selectedClassroomId) : null,
+          area: selectedAreaId ? Number(selectedAreaId) : null,
+          sub_strand: chosenSub ? Number(chosenSub.id) : null,
+          duration_minutes: Number(lessonForm.duration_minutes) || 35,
+          school_name: schoolName,
+        }),
+      });
+      if (res?.draft) {
+        setLessonForm((prev) => ({
+          ...prev,
+          sub_strand_id: chosenSub ? String(chosenSub.id) : prev.sub_strand_id,
+          ...res.draft,
+        }));
+        showNotice(
+          "success",
+          res.ai_assisted
+            ? "AI drafted lesson activities from KICD sub-strand outcomes."
+            : "Populated structured CBC lesson draft from KICD sub-strand data."
+        );
+      }
+    } catch {
+      const drafted = buildLocalLessonDraft(
+        chosenSub,
+        currentArea?.name,
+        currentClass?.name,
+        schoolName
+      );
+      setLessonForm((prev) => ({
+        ...prev,
+        sub_strand_id: chosenSub ? String(chosenSub.id) : prev.sub_strand_id,
+        ...drafted,
+      }));
+      showNotice("success", "Populated lesson plan from KICD sub-strand data.");
+    } finally {
+      setDraftingAi(false);
+    }
+  }
+
   useEffect(() => {
     if (!selectedAreaId) return;
     let active = true;
 
     async function loadWorkflowData() {
       const params = new URLSearchParams({
-        area_id: selectedAreaId,
+        area: selectedAreaId,
         academic_year: String(academicYear),
         term,
       });
-      if (selectedClassroomId) params.set("classroom_id", selectedClassroomId);
+      if (selectedClassroomId) params.set("classroom", selectedClassroomId);
 
       try {
         const [schemesRes, plansRes, rowRes] = await Promise.all([
-          apiRequest(`${apiBase}/tools/schemes/?${params.toString()}`).catch(() => []),
-          apiRequest(`${apiBase}/tools/lesson-plans/?${params.toString()}`).catch(() => []),
-          apiRequest(`${apiBase}/tools/records-of-work/?${params.toString()}`).catch(() => []),
+          apiRequest(`${apiBase}/tools/schemes/?${params.toString()}`).catch(
+            () => []
+          ),
+          apiRequest(`${apiBase}/tools/lesson-plans/?${params.toString()}`).catch(
+            () => []
+          ),
+          apiRequest(
+            `${apiBase}/tools/records-of-work/?${params.toString()}`
+          ).catch(() => []),
         ]);
         if (!active) return;
 
-        const schemeList = Array.isArray(schemesRes) ? schemesRes : schemesRes.results || [];
-        const planList = Array.isArray(plansRes) ? plansRes : plansRes.results || [];
+        const schemeList = Array.isArray(schemesRes)
+          ? schemesRes
+          : schemesRes.results || [];
+        const planList = Array.isArray(plansRes)
+          ? plansRes
+          : plansRes.results || [];
         const rowList = Array.isArray(rowRes) ? rowRes : rowRes.results || [];
 
         setSchemes(schemeList);
         setActiveScheme(schemeList[0] || null);
+        setEditingEntryId(null);
         setLessonPlans(planList);
         setRecordsOfWork(rowList);
       } catch {
-        // Silent fallback if individual list filters are handled on backend
+        // Keep existing state
       }
     }
 
@@ -337,10 +732,68 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     };
   }, [apiBase, selectedAreaId, selectedClassroomId, academicYear, term]);
 
+  useEffect(() => {
+    if (!selectedClassroomId || !selectedAreaId) {
+      setStudents([]);
+      return;
+    }
+    let active = true;
+
+    async function loadRoster() {
+      const params = new URLSearchParams({
+        classroom: selectedClassroomId,
+        area: selectedAreaId,
+        term,
+        year: String(academicYear),
+      });
+      if (progressSubStrandId) params.set("sub_strand", progressSubStrandId);
+
+      try {
+        const data = await apiRequest(
+          `${apiBase}/tools/learner-progress/?${params.toString()}`
+        );
+        if (!active) return;
+        const roster = Array.isArray(data?.roster) ? data.roster : [];
+        setStudents(
+          roster.map((r) => ({
+            id: r.student_id,
+            full_name: r.student_name,
+            admission_number: r.admission_number,
+          }))
+        );
+
+        const nextDrafts = {};
+        roster.forEach((r) => {
+          nextDrafts[r.student_id] = {
+            rating_or_level: r.rating_or_level || "ME",
+            score_percent: r.score_percent ?? "",
+            teacher_comment: r.teacher_comment || "",
+          };
+        });
+        setProgressDrafts(nextDrafts);
+      } catch {
+        if (active) setStudents([]);
+      }
+    }
+
+    loadRoster();
+    return () => {
+      active = false;
+    };
+  }, [
+    apiBase,
+    selectedClassroomId,
+    selectedAreaId,
+    progressSubStrandId,
+    term,
+    academicYear,
+  ]);
+
   async function handleSelectScheme(schemeId) {
     try {
       const detail = await apiRequest(`${apiBase}/tools/schemes/${schemeId}/`);
       setActiveScheme(detail);
+      setEditingEntryId(null);
     } catch (err) {
       showNotice("error", `Could not load scheme details: ${err.message}`);
     }
@@ -349,7 +802,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   async function handleCreateScheme(e) {
     e.preventDefault();
     if (!selectedAreaId || !selectedClassroomId) {
-      showNotice("error", "Please select a class and a curriculum learning area.");
+      showNotice("error", "Please select a class and a learning area.");
       return;
     }
     setSavingScheme(true);
@@ -357,8 +810,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       const created = await apiRequest(`${apiBase}/tools/schemes/`, {
         method: "POST",
         body: JSON.stringify({
-          classroom_id: Number(selectedClassroomId),
-          area_id: Number(selectedAreaId),
+          classroom: Number(selectedClassroomId),
+          area: Number(selectedAreaId),
           academic_year: Number(academicYear),
           term,
           start_date: schemeForm.start_date,
@@ -367,12 +820,161 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         }),
       });
       setActiveScheme(created);
-      setSchemes((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
-      showNotice("success", "Scheme of work generated with calendar breaks handled.");
+      setEditingEntryId(null);
+      setSchemes((prev) => [
+        created,
+        ...prev.filter((s) => s.id !== created.id),
+      ]);
+      showNotice(
+        "success",
+        `Generated scheme${planTitle ? ` "${planTitle}"` : ""} with calendar breaks applied.`
+      );
     } catch (err) {
       showNotice("error", `Scheme creation failed: ${err.message}`);
     } finally {
       setSavingScheme(false);
+    }
+  }
+
+  function startEditingEntry(entry) {
+    setEditingEntryId(entry.id);
+    setEntryDraft({
+      specific_learning_outcomes: entry.specific_learning_outcomes || "",
+      learning_experiences: entry.learning_experiences || "",
+      assessment_method: entry.assessment_method || "",
+    });
+  }
+
+  function cancelEditingEntry() {
+    setEditingEntryId(null);
+    setEntryDraft({
+      specific_learning_outcomes: "",
+      learning_experiences: "",
+      assessment_method: "",
+    });
+  }
+
+  async function handleSaveEntryEdit(entryId) {
+    setSavingEntryId(entryId);
+    try {
+      const updated = await apiRequest(
+        `${apiBase}/tools/scheme-entries/${entryId}/`,
+        {
+          method: "PATCH",
+          body: JSON.stringify(entryDraft),
+        }
+      );
+      setActiveScheme((prev) => {
+        if (!prev?.entries) return prev;
+        return {
+          ...prev,
+          entries: prev.entries.map((item) =>
+            item.id === entryId ? { ...item, ...updated } : item
+          ),
+        };
+      });
+      setEditingEntryId(null);
+      showNotice("success", "Updated scheme entry.");
+    } catch (err) {
+      showNotice("error", `Could not update scheme entry: ${err.message}`);
+    } finally {
+      setSavingEntryId(null);
+    }
+  }
+
+  function handleExportSchemeCsv() {
+    const schemeEntries = activeScheme?.entries || [];
+    if (!schemeEntries.length) {
+      showNotice("error", "No scheme entries available to export.");
+      return;
+    }
+    const heading =
+      planTitle.trim() ||
+      `${currentClass?.name || "Class"} - ${currentArea?.name || "Learning Area"} (${term} ${academicYear})`;
+    const rows = [
+      [
+        "Week",
+        "Lesson",
+        "Date",
+        "Type",
+        "Sub-Strand / Calendar Event",
+        "Learning Outcomes",
+        "Learning Experiences",
+        "Assessment",
+      ],
+      ...schemeEntries.map((entry) => [
+        `Wk ${entry.week_number}`,
+        `L${entry.lesson_number}`,
+        entry.planned_date || "",
+        entry.is_holiday_or_break ? "Break / Holiday" : "Lesson",
+        entry.is_holiday_or_break
+          ? entry.break_label || "School Break / Holiday"
+          : entry.sub_strand_title || entry.sub_strand || "",
+        entry.specific_learning_outcomes || "",
+        entry.learning_experiences || "",
+        entry.assessment_method || "",
+      ]),
+    ];
+    const slug = heading
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    downloadCsvFile(`${slug || "scheme-of-work"}.csv`, rows);
+    showNotice("success", "Exported scheme of work to CSV.");
+  }
+
+  function handlePrintScheme() {
+    const schemeEntries = activeScheme?.entries || [];
+    if (!schemeEntries.length) {
+      showNotice("error", "No scheme entries available to print.");
+      return;
+    }
+    const title =
+      planTitle.trim() ||
+      `Scheme of Work — ${currentClass?.name || ""} ${currentArea?.name || ""}`.trim();
+    const subtitleParts = [
+      schoolName.trim(),
+      currentClass?.name,
+      currentArea ? `${currentArea.name} (${currentArea.grade_label})` : "",
+      `${term} ${academicYear}`,
+    ].filter(Boolean);
+
+    const tableRows = schemeEntries
+      .map((entry) => {
+        const titleCell = entry.is_holiday_or_break
+          ? entry.break_label || "School Break / Holiday"
+          : entry.sub_strand_title || entry.sub_strand || "-";
+        return `<tr class="${entry.is_holiday_or_break ? "break-row" : ""}">
+          <td>Wk ${escapeHtml(entry.week_number)}</td>
+          <td>L${escapeHtml(entry.lesson_number)}</td>
+          <td>${escapeHtml(entry.planned_date || "-")}</td>
+          <td><strong>${escapeHtml(titleCell)}</strong></td>
+          <td>${escapeHtml(entry.specific_learning_outcomes || "-")}</td>
+          <td>${escapeHtml(entry.assessment_method || "-")}</td>
+        </tr>`;
+      })
+      .join("");
+
+    try {
+      openPrintableDocument(
+        title,
+        subtitleParts.join(" • "),
+        `<table>
+          <thead>
+            <tr>
+              <th>Week</th>
+              <th>Lesson</th>
+              <th>Date</th>
+              <th>Sub-Strand / Calendar Event</th>
+              <th>Learning Outcomes</th>
+              <th>Assessment</th>
+            </tr>
+          </thead>
+          <tbody>${tableRows}</tbody>
+        </table>`
+      );
+    } catch (err) {
+      showNotice("error", err.message);
     }
   }
 
@@ -384,18 +986,34 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     }
     setSavingLesson(true);
     try {
+      const chosenSub = subStrands.find(
+        (s) => String(s.id) === String(lessonForm.sub_strand_id)
+      );
+      const fallbackDraft = buildLocalLessonDraft(
+        chosenSub,
+        currentArea?.name,
+        currentClass?.name,
+        schoolName
+      );
       const created = await apiRequest(`${apiBase}/tools/lesson-plans/`, {
         method: "POST",
         body: JSON.stringify({
-          classroom_id: Number(selectedClassroomId),
-          sub_strand_id: lessonForm.sub_strand_id ? Number(lessonForm.sub_strand_id) : null,
+          classroom: Number(selectedClassroomId),
+          sub_strand: lessonForm.sub_strand_id
+            ? Number(lessonForm.sub_strand_id)
+            : null,
           lesson_date: lessonForm.lesson_date,
           duration_minutes: Number(lessonForm.duration_minutes) || 35,
-          learning_objectives: lessonForm.learning_objectives,
-          introduction: lessonForm.introduction,
-          lesson_development: lessonForm.lesson_development,
-          conclusion_and_reflection: lessonForm.conclusion_and_reflection,
-          resources_and_notes: lessonForm.resources_and_notes,
+          learning_objectives:
+            lessonForm.learning_objectives || fallbackDraft.learning_objectives,
+          introduction: lessonForm.introduction || fallbackDraft.introduction,
+          lesson_development:
+            lessonForm.lesson_development || fallbackDraft.lesson_development,
+          conclusion_and_reflection:
+            lessonForm.conclusion_and_reflection ||
+            fallbackDraft.conclusion_and_reflection,
+          resources_and_notes:
+            lessonForm.resources_and_notes || fallbackDraft.resources_and_notes,
         }),
       });
       setLessonPlans((prev) => [created, ...prev]);
@@ -407,24 +1025,117 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     }
   }
 
+  async function handleDeleteLessonPlan(planId) {
+    try {
+      await apiRequest(`${apiBase}/tools/lesson-plans/${planId}/`, {
+        method: "DELETE",
+      });
+      setLessonPlans((prev) => prev.filter((item) => item.id !== planId));
+      showNotice("success", "Deleted lesson plan.");
+    } catch (err) {
+      showNotice("error", `Could not delete lesson plan: ${err.message}`);
+    }
+  }
+
+  function handleExportLessonPlansCsv() {
+    if (!lessonPlans.length) {
+      showNotice("error", "No saved lesson plans to export.");
+      return;
+    }
+    const rows = [
+      [
+        "Lesson Date",
+        "Duration (mins)",
+        "Learning Objectives",
+        "Introduction",
+        "Lesson Development",
+        "Conclusion & Reflection",
+        "Resources & Notes",
+      ],
+      ...lessonPlans.map((plan) => [
+        plan.lesson_date || "",
+        plan.duration_minutes ?? "",
+        plan.learning_objectives || "",
+        plan.introduction || "",
+        plan.lesson_development || "",
+        plan.conclusion_and_reflection || "",
+        plan.resources_and_notes || "",
+      ]),
+    ];
+    downloadCsvFile(
+      `lesson-plans-${currentArea?.grade_label || "cbc"}-${term}-${academicYear}.csv`.toLowerCase(),
+      rows
+    );
+    showNotice("success", "Exported lesson plans to CSV.");
+  }
+
+  function handlePrintLessonPlans() {
+    if (!lessonPlans.length) {
+      showNotice("error", "No saved lesson plans to print.");
+      return;
+    }
+    const title =
+      planTitle.trim() ||
+      `Lesson Plans — ${currentClass?.name || ""} ${currentArea?.name || ""}`.trim();
+    const subtitleParts = [
+      schoolName.trim(),
+      currentClass?.name,
+      currentArea ? `${currentArea.name} (${currentArea.grade_label})` : "",
+      `${term} ${academicYear}`,
+    ].filter(Boolean);
+
+    const cardsHtml = lessonPlans
+      .map(
+        (plan) => `<div class="plan-card">
+          <h2>${escapeHtml(plan.lesson_date || "")} (${escapeHtml(plan.duration_minutes || 35)} mins)</h2>
+          <div class="plan-field"><strong>Learning Objectives:</strong> ${escapeHtml(plan.learning_objectives || "-")}</div>
+          <div class="plan-field"><strong>Introduction:</strong> ${escapeHtml(plan.introduction || "-")}</div>
+          <div class="plan-field"><strong>Lesson Development:</strong> ${escapeHtml(plan.lesson_development || "-")}</div>
+          <div class="plan-field"><strong>Conclusion &amp; Reflection:</strong> ${escapeHtml(plan.conclusion_and_reflection || "-")}</div>
+          <div class="plan-field"><strong>Resources &amp; Notes:</strong> ${escapeHtml(plan.resources_and_notes || "-")}</div>
+        </div>`
+      )
+      .join("");
+
+    try {
+      openPrintableDocument(title, subtitleParts.join(" • "), cardsHtml);
+    } catch (err) {
+      showNotice("error", err.message);
+    }
+  }
+
   async function handleCreateRecordOfWork(e) {
     e.preventDefault();
     if (!selectedAreaId || !selectedClassroomId) {
-      showNotice("error", "Please select a class and a curriculum learning area.");
+      showNotice("error", "Please select a class and a learning area.");
       return;
     }
     setSavingRow(true);
     try {
+      const chosenSub = subStrands.find(
+        (s) => String(s.id) === String(rowForm.sub_strand_id)
+      );
+      const topicValue =
+        rowForm.topic_or_work_done.trim() ||
+        chosenSub?.title ||
+        currentArea?.name ||
+        "Sub-Strand Lesson";
       const created = await apiRequest(`${apiBase}/tools/records-of-work/`, {
         method: "POST",
         body: JSON.stringify({
-          classroom_id: Number(selectedClassroomId),
-          area_id: Number(selectedAreaId),
-          sub_strand_id: rowForm.sub_strand_id ? Number(rowForm.sub_strand_id) : null,
+          classroom: Number(selectedClassroomId),
+          area: Number(selectedAreaId),
+          sub_strand: rowForm.sub_strand_id
+            ? Number(rowForm.sub_strand_id)
+            : null,
           date_taught: rowForm.date_taught,
-          topic_or_work_done: rowForm.topic_or_work_done,
+          topic_or_work_done: topicValue,
           status: rowForm.status,
-          remarks: rowForm.remarks,
+          remarks:
+            rowForm.remarks ||
+            (chosenSub?.learning_outcomes
+              ? `Outcomes addressed: ${chosenSub.learning_outcomes}`
+              : ""),
         }),
       });
       setRecordsOfWork((prev) => [created, ...prev]);
@@ -435,6 +1146,39 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     } finally {
       setSavingRow(false);
     }
+  }
+
+  async function handleDeleteRecordOfWork(rowId) {
+    try {
+      await apiRequest(`${apiBase}/tools/records-of-work/${rowId}/`, {
+        method: "DELETE",
+      });
+      setRecordsOfWork((prev) => prev.filter((item) => item.id !== rowId));
+      showNotice("success", "Deleted record of work entry.");
+    } catch (err) {
+      showNotice("error", `Could not delete record of work: ${err.message}`);
+    }
+  }
+
+  function handleExportRecordsCsv() {
+    if (!recordsOfWork.length) {
+      showNotice("error", "No records of work to export.");
+      return;
+    }
+    const rows = [
+      ["Date Taught", "Topic / Work Done", "Status", "Remarks"],
+      ...recordsOfWork.map((item) => [
+        item.date_taught || "",
+        item.topic_or_work_done || "",
+        item.status || "",
+        item.remarks || "",
+      ]),
+    ];
+    downloadCsvFile(
+      `records-of-work-${currentArea?.grade_label || "cbc"}-${term}-${academicYear}.csv`.toLowerCase(),
+      rows
+    );
+    showNotice("success", "Exported records of work to CSV.");
   }
 
   function updateStudentDraft(studentId, field, value) {
@@ -450,10 +1194,41 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     }));
   }
 
+  function handleApplyBulkRating() {
+    if (!students.length) return;
+    setProgressDrafts((prev) => {
+      const next = { ...prev };
+      students.forEach((st) => {
+        next[st.id] = {
+          rating_or_level: bulkRating,
+          score_percent: next[st.id]?.score_percent ?? "",
+          teacher_comment: next[st.id]?.teacher_comment || "",
+        };
+      });
+      return next;
+    });
+    showNotice("success", `Set all ${students.length} learners to ${bulkRating}.`);
+  }
+
+  function handleClearScores() {
+    if (!students.length) return;
+    setProgressDrafts((prev) => {
+      const next = { ...prev };
+      students.forEach((st) => {
+        next[st.id] = {
+          rating_or_level: next[st.id]?.rating_or_level || "ME",
+          score_percent: "",
+          teacher_comment: next[st.id]?.teacher_comment || "",
+        };
+      });
+      return next;
+    });
+  }
+
   async function handleSaveLearnerProgress(e) {
     e.preventDefault();
     if (!selectedAreaId || !selectedClassroomId) {
-      showNotice("error", "Please select a class and a curriculum learning area.");
+      showNotice("error", "Please select a class and a learning area.");
       return;
     }
     if (!students.length) {
@@ -479,9 +1254,9 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       await apiRequest(`${apiBase}/tools/learner-progress/`, {
         method: "POST",
         body: JSON.stringify({
-          classroom_id: Number(selectedClassroomId),
-          area_id: Number(selectedAreaId),
-          sub_strand_id: progressSubStrandId ? Number(progressSubStrandId) : null,
+          classroom: Number(selectedClassroomId),
+          area: Number(selectedAreaId),
+          sub_strand: progressSubStrandId ? Number(progressSubStrandId) : null,
           term,
           academic_year: Number(academicYear),
           records,
@@ -496,296 +1271,521 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   }
 
   if (loadingCatalog) {
-    return <div style={{ padding: 16 }}>Loading KICD curriculum & planning tools...</div>;
+    return (
+      <div style={styles.page}>
+        <div style={styles.card}>
+          Loading CBC curriculum catalog & calendar schedule...
+        </div>
+      </div>
+    );
   }
 
   const entries = activeScheme?.entries || [];
+  const activeBreaks = calendarEvents.filter(
+    (ev) =>
+      Number(ev.academic_year) === Number(academicYear) &&
+      ev.term === term &&
+      ev.blocks_teaching
+  );
 
   return (
-    <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 16 }}>
-      <div>
-        <h2 style={{ margin: 0 }}>CBC Teacher Planning & Curriculum Suite</h2>
-        <p style={{ margin: "4px 0 0", color: "#555" }}>
-          Schemes of work, lesson plans, records of work, and learner progress (PP1–Grade 9)
-        </p>
+    <div style={styles.page}>
+      <div style={styles.headerCard}>
+        <div>
+          <span style={styles.badge}>CBC Curriculum Suite • PP1-Grade 9</span>
+          <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800 }}>
+            Teacher Planning & Assessment Tools
+          </h2>
+          <p style={{ margin: "4px 0 0", fontSize: 13, color: "#64748b" }}>
+            Automated schemes, lesson plans, records of work, and learner
+            progress with minimal manual typing.
+          </p>
+        </div>
+
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {[
+            { id: "schemes", label: "Schemes of Work" },
+            { id: "lessons", label: "Lesson Plans" },
+            { id: "row", label: "Records of Work" },
+            { id: "progress", label: "Learner Progress" },
+          ].map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                style={{
+                  padding: "9px 14px",
+                  borderRadius: 9,
+                  border: active ? "1px solid #1e1b4b" : "1px solid #e2e8f0",
+                  background: active ? "#1e1b4b" : "#f8fafc",
+                  color: active ? "#ffffff" : "#334155",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {banner && (
         <div
           role="alert"
           style={{
-            padding: "10px 14px",
-            borderRadius: 6,
-            background: banner.type === "error" ? "#fee2e2" : "#dcfce7",
+            padding: "12px 16px",
+            borderRadius: 10,
+            background: banner.type === "error" ? "#fef2f2" : "#f0fdf4",
+            border: `1px solid ${banner.type === "error" ? "#fecaca" : "#bbf7d0"}`,
             color: banner.type === "error" ? "#991b1b" : "#166534",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
+            fontSize: 13,
+            fontWeight: 600,
           }}
         >
           <span>{banner.text}</span>
-          <button type="button" onClick={() => setBanner(null)}>
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            style={styles.secondaryBtn}
+          >
             Dismiss
           </button>
         </div>
       )}
 
-      {/* Shared Context Bar */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
-          gap: 12,
-          padding: 12,
-          border: "1px solid #ddd",
-          borderRadius: 8,
-        }}
-      >
-        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <span>Class</span>
-          <select
-            value={selectedClassroomId}
-            onChange={(e) => setSelectedClassroomId(e.target.value)}
-          >
-            <option value="">Select Class</option>
-            {classes.map((cls) => (
-              <option key={cls.id} value={cls.id}>
-                {cls.name}
-              </option>
-            ))}
-          </select>
-        </label>
+      <div style={styles.card}>
+        <div
+          style={{
+            fontSize: 12,
+            fontWeight: 700,
+            color: "#64748b",
+            textTransform: "uppercase",
+            letterSpacing: "0.04em",
+            marginBottom: 10,
+          }}
+        >
+          Optional Header Details (Auto-Defaulted If Left Blank)
+        </div>
+        <div style={styles.grid}>
+          <label style={styles.field}>
+            <span>School Name</span>
+            <input
+              type="text"
+              style={styles.control}
+              placeholder="e.g. Ngegu Primary & Junior School"
+              value={schoolName}
+              onChange={(e) => setSchoolName(e.target.value)}
+            />
+          </label>
 
-        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <span>Grade Level</span>
-          <select value={selectedGrade} onChange={(e) => handleGradeChange(e.target.value)}>
-            {grades.map((g) => (
-              <option key={g} value={g}>
-                {g}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <span>Learning Area</span>
-          <select
-            value={selectedAreaId}
-            onChange={(e) => {
-              setSelectedAreaId(e.target.value);
-              setLessonForm((prev) => ({ ...prev, sub_strand_id: "" }));
-              setRowForm((prev) => ({ ...prev, sub_strand_id: "" }));
-              setProgressSubStrandId("");
-            }}
-          >
-            {filteredAreas.map((area) => (
-              <option key={area.id} value={area.id}>
-                {area.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <span>Academic Year</span>
-          <input
-            type="number"
-            value={academicYear}
-            onChange={(e) => setAcademicYear(e.target.value)}
-          />
-        </label>
-
-        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <span>Term</span>
-          <select value={term} onChange={(e) => setTerm(e.target.value)}>
-            <option value="T1">Term 1 (T1)</option>
-            <option value="T2">Term 2 (T2)</option>
-            <option value="T3">Term 3 (T3)</option>
-          </select>
-        </label>
+          <label style={styles.field}>
+            <span>Plan / Scheme Title</span>
+            <input
+              type="text"
+              style={styles.control}
+              placeholder={
+                currentArea && currentClass
+                  ? `${currentClass.name} • ${currentArea.name} (${term} ${academicYear})`
+                  : "Auto-named from class & learning area"
+              }
+              value={planTitle}
+              onChange={(e) => setPlanTitle(e.target.value)}
+            />
+          </label>
+        </div>
       </div>
 
-      {/* Navigation Tabs */}
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        {[
-          { id: "schemes", label: "Schemes of Work" },
-          { id: "lessons", label: "Lesson Plans" },
-          { id: "row", label: "Records of Work" },
-          { id: "progress", label: "Learner Progress" },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setActiveTab(tab.id)}
-            style={{
-              padding: "8px 14px",
-              borderRadius: 6,
-              border: "1px solid #ccc",
-              fontWeight: activeTab === tab.id ? 700 : 400,
-            }}
-          >
-            {tab.label}
-          </button>
-        ))}
+      <div style={styles.card}>
+        <div style={styles.grid}>
+          <label style={styles.field}>
+            <span>Class</span>
+            <select
+              style={styles.control}
+              value={selectedClassroomId}
+              onChange={(e) => handleClassChange(e.target.value)}
+            >
+              <option value="">Select Class</option>
+              {classes.map((cls) => (
+                <option key={cls.id} value={cls.id}>
+                  {cls.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label style={styles.field}>
+            <span>Grade Level</span>
+            <select
+              style={styles.control}
+              value={selectedGrade}
+              onChange={(e) => handleGradeChange(e.target.value)}
+            >
+              {grades.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label style={styles.field}>
+            <span>Learning Area</span>
+            <select
+              style={styles.control}
+              value={selectedAreaId}
+              onChange={(e) => {
+                setSelectedAreaId(e.target.value);
+                setLessonForm((prev) => ({ ...prev, sub_strand_id: "" }));
+                setRowForm((prev) => ({ ...prev, sub_strand_id: "" }));
+                setProgressSubStrandId("");
+              }}
+            >
+              {filteredAreas.map((area) => (
+                <option key={area.id} value={area.id}>
+                  {area.name} ({area.grade_label})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label style={styles.field}>
+            <span>Academic Year</span>
+            <input
+              type="number"
+              style={styles.control}
+              value={academicYear}
+              onChange={(e) => setAcademicYear(e.target.value)}
+            />
+          </label>
+
+          <label style={styles.field}>
+            <span>Term</span>
+            <select
+              style={styles.control}
+              value={term}
+              onChange={(e) => setTerm(e.target.value)}
+            >
+              <option value="T1">Term 1 (T1)</option>
+              <option value="T2">Term 2 (T2)</option>
+              <option value="T3">Term 3 (T3)</option>
+            </select>
+          </label>
+        </div>
       </div>
 
-      {/* TAB 1: SCHEMES OF WORK */}
       {activeTab === "schemes" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <form
-            onSubmit={handleCreateScheme}
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-              gap: 12,
-              padding: 14,
-              border: "1px solid #ddd",
-              borderRadius: 8,
-            }}
-          >
-            <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span>Start Date</span>
-              <input
-                type="date"
-                value={schemeForm.start_date}
-                onChange={(e) =>
-                  setSchemeForm((prev) => ({ ...prev, start_date: e.target.value }))
-                }
-                required
-              />
-            </label>
+          <form onSubmit={handleCreateScheme} style={styles.card}>
+            <div style={styles.grid}>
+              <label style={styles.field}>
+                <span>Start Date</span>
+                <input
+                  type="date"
+                  style={styles.control}
+                  value={schemeForm.start_date}
+                  onChange={(e) =>
+                    setSchemeForm((prev) => ({
+                      ...prev,
+                      start_date: e.target.value,
+                    }))
+                  }
+                  required
+                />
+              </label>
 
-            <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span>End Date</span>
-              <input
-                type="date"
-                value={schemeForm.end_date}
-                onChange={(e) =>
-                  setSchemeForm((prev) => ({ ...prev, end_date: e.target.value }))
-                }
-                required
-              />
-            </label>
+              <label style={styles.field}>
+                <span>End Date</span>
+                <input
+                  type="date"
+                  style={styles.control}
+                  value={schemeForm.end_date}
+                  onChange={(e) =>
+                    setSchemeForm((prev) => ({
+                      ...prev,
+                      end_date: e.target.value,
+                    }))
+                  }
+                  required
+                />
+              </label>
 
-            <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span>Lessons / Week</span>
-              <input
-                type="number"
-                min={1}
-                max={15}
-                value={schemeForm.lessons_per_week}
-                onChange={(e) =>
-                  setSchemeForm((prev) => ({ ...prev, lessons_per_week: e.target.value }))
-                }
-                required
-              />
-            </label>
+              <label style={styles.field}>
+                <span>Lessons / Week</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={15}
+                  style={styles.control}
+                  value={schemeForm.lessons_per_week}
+                  onChange={(e) =>
+                    setSchemeForm((prev) => ({
+                      ...prev,
+                      lessons_per_week: e.target.value,
+                    }))
+                  }
+                  required
+                />
+              </label>
 
-            <div style={{ display: "flex", alignItems: "flex-end" }}>
-              <button type="submit" disabled={savingScheme}>
-                {savingScheme ? "Generating..." : "Generate Scheme"}
-              </button>
+              <div style={{ display: "flex", alignItems: "flex-end" }}>
+                <button
+                  type="submit"
+                  style={{
+                    ...styles.primaryBtn,
+                    opacity:
+                      savingScheme || !selectedClassroomId || !selectedAreaId
+                        ? 0.55
+                        : 1,
+                  }}
+                  disabled={
+                    savingScheme || !selectedClassroomId || !selectedAreaId
+                  }
+                >
+                  {savingScheme ? "Generating..." : "Generate Scheme"}
+                </button>
+              </div>
+            </div>
+
+            <div
+              style={{
+                marginTop: 14,
+                paddingTop: 12,
+                borderTop: "1px solid #f1f5f9",
+                fontSize: 12,
+                color: "#475569",
+              }}
+            >
+              <strong>
+                Teaching Blocks ({academicYear} {term}):
+              </strong>{" "}
+              {activeBreaks.length > 0
+                ? activeBreaks
+                    .map(
+                      (ev) => `${ev.title} (${ev.start_date} to ${ev.end_date})`
+                    )
+                    .join(" • ")
+                : "No teaching-blocking events configured for this term."}
             </div>
           </form>
 
-          {calendarEvents.length > 0 && (
-            <div style={{ fontSize: 13, color: "#444" }}>
-              <strong>
-                Calendar Breaks ({academicYear} {term}):
-              </strong>{" "}
-              {calendarEvents
-                .filter(
-                  (ev) =>
-                    Number(ev.academic_year) === Number(academicYear) &&
-                    ev.term === term &&
-                    ev.blocks_teaching
-                )
-                .map((ev) => `${ev.title} (${ev.start_date} to ${ev.end_date})`)
-                .join(" • ") || "None configured"}
+          {schemes.length > 1 && (
+            <div style={{ ...styles.card, padding: "12px 18px" }}>
+              <label
+                style={{
+                  display: "flex",
+                  gap: 10,
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  fontSize: 13,
+                  fontWeight: 600,
+                }}
+              >
+                <span>Saved Schemes:</span>
+                <select
+                  style={styles.control}
+                  value={activeScheme?.id || ""}
+                  onChange={(e) => handleSelectScheme(e.target.value)}
+                >
+                  {schemes.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      #{s.id} - {s.area_name || ""} ({s.term} {s.academic_year})
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
           )}
 
-          {schemes.length > 1 && (
-            <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <span>Saved Schemes:</span>
-              <select
-                value={activeScheme?.id || ""}
-                onChange={(e) => handleSelectScheme(e.target.value)}
-              >
-                {schemes.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    #{s.id} — {s.term} {s.academic_year} ({s.start_date} to {s.end_date})
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-
           {entries.length > 0 && (
-            <div style={{ overflowX: "auto" }}>
-              <table width="100%" cellPadding={8} style={{ borderCollapse: "collapse" }}>
-                <thead>
-                  <tr style={{ borderBottom: "2px solid #ddd", textAlign: "left" }}>
-                    <th>Week</th>
-                    <th>Lesson</th>
-                    <th>Date</th>
-                    <th>Sub-Strand / Break</th>
-                    <th>Learning Outcomes</th>
-                    <th>Assessment</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {entries.map((entry) => (
-                    <tr
-                      key={entry.id}
-                      style={{
-                        borderBottom: "1px solid #eee",
-                        background: entry.is_holiday_or_break ? "#fef9c3" : "transparent",
-                      }}
-                    >
-                      <td>Wk {entry.week_number}</td>
-                      <td>L{entry.lesson_number}</td>
-                      <td>{entry.planned_date || "-"}</td>
-                      <td>
-                        {entry.is_holiday_or_break
-                          ? entry.break_label || "School Break / Holiday"
-                          : entry.sub_strand_title || entry.sub_strand || "-"}
-                      </td>
-                      <td>{entry.specific_learning_outcomes || "-"}</td>
-                      <td>{entry.assessment_method || "-"}</td>
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 10,
+                }}
+              >
+                <strong style={{ fontSize: 14 }}>
+                  Scheme Entries ({entries.length})
+                </strong>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    style={styles.secondaryBtn}
+                    onClick={handleExportSchemeCsv}
+                  >
+                    Export CSV
+                  </button>
+                  <button
+                    type="button"
+                    style={styles.secondaryBtn}
+                    onClick={handlePrintScheme}
+                  >
+                    Print Scheme
+                  </button>
+                </div>
+              </div>
+
+              <div style={styles.tableWrap}>
+                <table style={styles.table}>
+                  <thead>
+                    <tr>
+                      <th style={styles.th}>Week</th>
+                      <th style={styles.th}>Lesson</th>
+                      <th style={styles.th}>Date</th>
+                      <th style={styles.th}>Sub-Strand / Calendar Event</th>
+                      <th style={styles.th}>Learning Outcomes</th>
+                      <th style={styles.th}>Assessment</th>
+                      <th style={styles.th}>Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {entries.map((entry) => {
+                      const isEditing = editingEntryId === entry.id;
+                      return (
+                        <tr
+                          key={entry.id}
+                          style={{
+                            background: entry.is_holiday_or_break
+                              ? "#fef9c3"
+                              : "#ffffff",
+                          }}
+                        >
+                          <td style={styles.td}>Wk {entry.week_number}</td>
+                          <td style={styles.td}>L{entry.lesson_number}</td>
+                          <td style={styles.td}>{entry.planned_date || "-"}</td>
+                          <td style={{ ...styles.td, fontWeight: 600 }}>
+                            {entry.is_holiday_or_break
+                              ? entry.break_label || "School Break / Holiday"
+                              : entry.sub_strand_title ||
+                                entry.sub_strand ||
+                                "-"}
+                          </td>
+                          <td style={{ ...styles.td, minWidth: 200 }}>
+                            {isEditing ? (
+                              <textarea
+                                rows={2}
+                                style={{ ...styles.control, width: "100%" }}
+                                value={entryDraft.specific_learning_outcomes}
+                                onChange={(e) =>
+                                  setEntryDraft((prev) => ({
+                                    ...prev,
+                                    specific_learning_outcomes: e.target.value,
+                                  }))
+                                }
+                              />
+                            ) : (
+                              entry.specific_learning_outcomes || "-"
+                            )}
+                          </td>
+                          <td style={{ ...styles.td, minWidth: 160 }}>
+                            {isEditing ? (
+                              <input
+                                type="text"
+                                style={{ ...styles.control, width: "100%" }}
+                                value={entryDraft.assessment_method}
+                                onChange={(e) =>
+                                  setEntryDraft((prev) => ({
+                                    ...prev,
+                                    assessment_method: e.target.value,
+                                  }))
+                                }
+                              />
+                            ) : (
+                              entry.assessment_method || "-"
+                            )}
+                          </td>
+                          <td style={{ ...styles.td, whiteSpace: "nowrap" }}>
+                            {entry.is_holiday_or_break ? (
+                              <span style={{ fontSize: 12, color: "#64748b" }}>
+                                Break
+                              </span>
+                            ) : isEditing ? (
+                              <div style={{ display: "flex", gap: 6 }}>
+                                <button
+                                  type="button"
+                                  style={styles.primaryBtn}
+                                  disabled={savingEntryId === entry.id}
+                                  onClick={() => handleSaveEntryEdit(entry.id)}
+                                >
+                                  {savingEntryId === entry.id
+                                    ? "Saving..."
+                                    : "Save"}
+                                </button>
+                                <button
+                                  type="button"
+                                  style={styles.secondaryBtn}
+                                  onClick={cancelEditingEntry}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                style={styles.secondaryBtn}
+                                onClick={() => startEditingEntry(entry)}
+                              >
+                                Edit
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
       )}
 
-      {/* TAB 2: LESSON PLANS */}
       {activeTab === "lessons" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <form
             onSubmit={handleCreateLessonPlan}
             style={{
+              ...styles.card,
               display: "flex",
               flexDirection: "column",
-              gap: 12,
-              padding: 14,
-              border: "1px solid #ddd",
-              borderRadius: 8,
+              gap: 14,
             }}
           >
             <div
               style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-                gap: 12,
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 10,
               }}
             >
-              <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <strong style={{ fontSize: 15 }}>CBC Lesson Plan Builder</strong>
+              <button
+                type="button"
+                style={styles.secondaryBtn}
+                onClick={handleAiDraftLesson}
+                disabled={draftingAi}
+              >
+                {draftingAi ? "Drafting..." : "AI Assist Draft"}
+              </button>
+            </div>
+
+            <div style={styles.grid}>
+              <label style={styles.field}>
                 <span>Sub-Strand</span>
                 <select
+                  style={styles.control}
                   value={lessonForm.sub_strand_id}
                   onChange={(e) => applySubStrandDefaults(e.target.value)}
                 >
@@ -798,70 +1798,91 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                 </select>
               </label>
 
-              <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <label style={styles.field}>
                 <span>Lesson Date</span>
                 <input
                   type="date"
+                  style={styles.control}
                   value={lessonForm.lesson_date}
                   onChange={(e) =>
-                    setLessonForm((prev) => ({ ...prev, lesson_date: e.target.value }))
+                    setLessonForm((prev) => ({
+                      ...prev,
+                      lesson_date: e.target.value,
+                    }))
                   }
                   required
                 />
               </label>
 
-              <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <label style={styles.field}>
                 <span>Duration (mins)</span>
                 <input
                   type="number"
                   min={15}
                   max={180}
+                  style={styles.control}
                   value={lessonForm.duration_minutes}
                   onChange={(e) =>
-                    setLessonForm((prev) => ({ ...prev, duration_minutes: e.target.value }))
+                    setLessonForm((prev) => ({
+                      ...prev,
+                      duration_minutes: e.target.value,
+                    }))
                   }
                 />
               </label>
             </div>
 
-            <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <label style={styles.field}>
               <span>Specific Learning Objectives</span>
               <textarea
                 rows={2}
+                style={styles.control}
                 value={lessonForm.learning_objectives}
                 onChange={(e) =>
-                  setLessonForm((prev) => ({ ...prev, learning_objectives: e.target.value }))
+                  setLessonForm((prev) => ({
+                    ...prev,
+                    learning_objectives: e.target.value,
+                  }))
                 }
                 required
               />
             </label>
 
-            <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <label style={styles.field}>
               <span>Introduction / Key Inquiry</span>
               <textarea
                 rows={2}
+                style={styles.control}
                 value={lessonForm.introduction}
                 onChange={(e) =>
-                  setLessonForm((prev) => ({ ...prev, introduction: e.target.value }))
+                  setLessonForm((prev) => ({
+                    ...prev,
+                    introduction: e.target.value,
+                  }))
                 }
               />
             </label>
 
-            <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <label style={styles.field}>
               <span>Lesson Development & Learning Activities</span>
               <textarea
                 rows={3}
+                style={styles.control}
                 value={lessonForm.lesson_development}
                 onChange={(e) =>
-                  setLessonForm((prev) => ({ ...prev, lesson_development: e.target.value }))
+                  setLessonForm((prev) => ({
+                    ...prev,
+                    lesson_development: e.target.value,
+                  }))
                 }
               />
             </label>
 
-            <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <label style={styles.field}>
               <span>Conclusion, Reflection & Resources</span>
               <textarea
                 rows={2}
+                style={styles.control}
                 value={lessonForm.conclusion_and_reflection}
                 onChange={(e) =>
                   setLessonForm((prev) => ({
@@ -873,54 +1894,292 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             </label>
 
             <div>
-              <button type="submit" disabled={savingLesson}>
+              <button
+                type="submit"
+                style={styles.primaryBtn}
+                disabled={savingLesson}
+              >
                 {savingLesson ? "Saving..." : "Save Lesson Plan"}
               </button>
             </div>
           </form>
 
-          <div>
-            <h3>Saved Lesson Plans ({lessonPlans.length})</h3>
-            {lessonPlans.map((plan) => (
-              <div
-                key={plan.id}
-                style={{
-                  padding: 12,
-                  border: "1px solid #e5e7eb",
-                  borderRadius: 6,
-                  marginBottom: 8,
-                }}
-              >
-                <strong>{plan.lesson_date}</strong> — {plan.learning_objectives}
+          <div style={styles.card}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 10,
+                marginBottom: 12,
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: 15 }}>
+                Saved Lesson Plans ({lessonPlans.length})
+              </h3>
+              {lessonPlans.length > 0 && (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    style={styles.secondaryBtn}
+                    onClick={handleExportLessonPlansCsv}
+                  >
+                    Export CSV
+                  </button>
+                  <button
+                    type="button"
+                    style={styles.secondaryBtn}
+                    onClick={handlePrintLessonPlans}
+                  >
+                    Print Lesson Plans
+                  </button>
+                </div>
+              )}
+            </div>
+            {lessonPlans.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 13, color: "#64748b" }}>
+                No lesson plans saved yet for this selection.
+              </p>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {lessonPlans.map((plan) => (
+                  <div
+                    key={plan.id}
+                    style={{
+                      padding: 12,
+                      border: "1px solid #e2e8f0",
+                      borderRadius: 10,
+                      background: "#f8fafc",
+                      fontSize: 13,
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 12,
+                    }}
+                  >
+                    <div>
+                      <strong>{plan.lesson_date}</strong> -{" "}
+                      {plan.learning_objectives}
+                    </div>
+                    <button
+                      type="button"
+                      style={styles.dangerBtn}
+                      onClick={() => handleDeleteLessonPlan(plan.id)}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
           </div>
         </div>
       )}
 
-      {/* TAB 3: RECORDS OF WORK */}
       {activeTab === "row" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <form
-            onSubmit={handleCreateRecordOfWork}
+          <form onSubmit={handleCreateRecordOfWork} style={styles.card}>
+            <div style={styles.grid}>
+              <label style={styles.field}>
+                <span>Sub-Strand</span>
+                <select
+                  style={styles.control}
+                  value={rowForm.sub_strand_id}
+                  onChange={(e) => applySubStrandDefaults(e.target.value)}
+                >
+                  <option value="">Select Sub-Strand</option>
+                  {subStrands.map((sub) => (
+                    <option key={sub.id} value={sub.id}>
+                      {sub.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label style={styles.field}>
+                <span>Date Taught</span>
+                <input
+                  type="date"
+                  style={styles.control}
+                  value={rowForm.date_taught}
+                  onChange={(e) =>
+                    setRowForm((prev) => ({
+                      ...prev,
+                      date_taught: e.target.value,
+                    }))
+                  }
+                  required
+                />
+              </label>
+
+              <label style={styles.field}>
+                <span>Status</span>
+                <select
+                  style={styles.control}
+                  value={rowForm.status}
+                  onChange={(e) =>
+                    setRowForm((prev) => ({ ...prev, status: e.target.value }))
+                  }
+                >
+                  {ROW_STATUSES.map((st) => (
+                    <option key={st.value} value={st.value}>
+                      {st.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div style={{ marginTop: 12 }}>
+              <label style={styles.field}>
+                <span>Topic / Work Done</span>
+                <input
+                  type="text"
+                  style={styles.control}
+                  placeholder="Auto-filled from Sub-Strand when selected"
+                  value={rowForm.topic_or_work_done}
+                  onChange={(e) =>
+                    setRowForm((prev) => ({
+                      ...prev,
+                      topic_or_work_done: e.target.value,
+                    }))
+                  }
+                  required
+                />
+              </label>
+            </div>
+
+            <div style={{ marginTop: 12 }}>
+              <label style={styles.field}>
+                <span>Remarks / Reflection</span>
+                <input
+                  type="text"
+                  style={styles.control}
+                  value={rowForm.remarks}
+                  onChange={(e) =>
+                    setRowForm((prev) => ({ ...prev, remarks: e.target.value }))
+                  }
+                />
+              </label>
+            </div>
+
+            <div style={{ marginTop: 14 }}>
+              <button
+                type="submit"
+                style={styles.primaryBtn}
+                disabled={savingRow}
+              >
+                {savingRow ? "Logging..." : "Log Record of Work"}
+              </button>
+            </div>
+          </form>
+
+          <div style={styles.card}>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 10,
+                marginBottom: 12,
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: 15 }}>
+                Logged Records of Work ({recordsOfWork.length})
+              </h3>
+              {recordsOfWork.length > 0 && (
+                <button
+                  type="button"
+                  style={styles.secondaryBtn}
+                  onClick={handleExportRecordsCsv}
+                >
+                  Export CSV
+                </button>
+              )}
+            </div>
+            {recordsOfWork.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 13, color: "#64748b" }}>
+                No records of work logged yet for this selection.
+              </p>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {recordsOfWork.map((item) => (
+                  <div
+                    key={item.id}
+                    style={{
+                      padding: 12,
+                      border: "1px solid #e2e8f0",
+                      borderRadius: 10,
+                      background: "#f8fafc",
+                      fontSize: 13,
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      gap: 12,
+                    }}
+                  >
+                    <div>
+                      <strong>{item.date_taught}</strong> -{" "}
+                      {item.topic_or_work_done}{" "}
+                      <span
+                        style={{
+                          marginLeft: 6,
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          background: "#eef2ff",
+                          color: "#3730a3",
+                        }}
+                      >
+                        {item.status}
+                      </span>
+                      {item.remarks ? ` - ${item.remarks}` : ""}
+                    </div>
+                    <button
+                      type="button"
+                      style={styles.dangerBtn}
+                      onClick={() => handleDeleteRecordOfWork(item.id)}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {activeTab === "progress" && (
+        <form
+          onSubmit={handleSaveLearnerProgress}
+          style={{
+            ...styles.card,
+            display: "flex",
+            flexDirection: "column",
+            gap: 14,
+          }}
+        >
+          <div
             style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "space-between",
+              alignItems: "flex-end",
               gap: 12,
-              padding: 14,
-              border: "1px solid #ddd",
-              borderRadius: 8,
             }}
           >
-            <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span>Sub-Strand</span>
+            <label style={{ ...styles.field, minWidth: 260, flex: "1 1 280px" }}>
+              <span>Sub-Strand Assessed</span>
               <select
-                value={rowForm.sub_strand_id}
-                onChange={(e) =>
-                  setRowForm((prev) => ({ ...prev, sub_strand_id: e.target.value }))
-                }
+                style={styles.control}
+                value={progressSubStrandId}
+                onChange={(e) => setProgressSubStrandId(e.target.value)}
               >
-                <option value="">Select Sub-Strand</option>
+                <option value="">General Learning Area / Select Sub-Strand</option>
                 {subStrands.map((sub) => (
                   <option key={sub.id} value={sub.id}>
                     {sub.title}
@@ -929,119 +2188,65 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
               </select>
             </label>
 
-            <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span>Date Taught</span>
-              <input
-                type="date"
-                value={rowForm.date_taught}
-                onChange={(e) =>
-                  setRowForm((prev) => ({ ...prev, date_taught: e.target.value }))
-                }
-                required
-              />
-            </label>
-
-            <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span>Status</span>
-              <select
-                value={rowForm.status}
-                onChange={(e) => setRowForm((prev) => ({ ...prev, status: e.target.value }))}
-              >
-                {ROW_STATUSES.map((st) => (
-                  <option key={st.value} value={st.value}>
-                    {st.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label
-              style={{ display: "flex", flexDirection: "column", gap: 4, gridColumn: "1 / -1" }}
-            >
-              <span>Topic / Work Done</span>
-              <input
-                type="text"
-                value={rowForm.topic_or_work_done}
-                onChange={(e) =>
-                  setRowForm((prev) => ({ ...prev, topic_or_work_done: e.target.value }))
-                }
-                required
-              />
-            </label>
-
-            <label
-              style={{ display: "flex", flexDirection: "column", gap: 4, gridColumn: "1 / -1" }}
-            >
-              <span>Remarks / Reflection</span>
-              <input
-                type="text"
-                value={rowForm.remarks}
-                onChange={(e) => setRowForm((prev) => ({ ...prev, remarks: e.target.value }))}
-              />
-            </label>
-
-            <div>
-              <button type="submit" disabled={savingRow}>
-                {savingRow ? "Logging..." : "Log Record of Work"}
-              </button>
-            </div>
-          </form>
-
-          <div>
-            <h3>Logged Records of Work ({recordsOfWork.length})</h3>
-            {recordsOfWork.map((item) => (
+            {students.length > 0 && (
               <div
-                key={item.id}
                 style={{
-                  padding: 12,
-                  border: "1px solid #e5e7eb",
-                  borderRadius: 6,
-                  marginBottom: 8,
+                  display: "flex",
+                  gap: 8,
+                  alignItems: "center",
+                  flexWrap: "wrap",
                 }}
               >
-                <strong>{item.date_taught}</strong> — {item.topic_or_work_done} [{item.status}]
-                {item.remarks ? ` — ${item.remarks}` : ""}
+                <select
+                  style={styles.control}
+                  value={bulkRating}
+                  onChange={(e) => setBulkRating(e.target.value)}
+                >
+                  {CBC_RATINGS.map((r) => (
+                    <option key={r.code} value={r.code}>
+                      Set All: {r.code}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  style={styles.secondaryBtn}
+                  onClick={handleApplyBulkRating}
+                >
+                  Apply to All
+                </button>
+                <button
+                  type="button"
+                  style={styles.secondaryBtn}
+                  onClick={handleClearScores}
+                >
+                  Clear Scores
+                </button>
               </div>
-            ))}
+            )}
           </div>
-        </div>
-      )}
-
-      {/* TAB 4: LEARNER PROGRESS */}
-      {activeTab === "progress" && (
-        <form
-          onSubmit={handleSaveLearnerProgress}
-          style={{ display: "flex", flexDirection: "column", gap: 14 }}
-        >
-          <label style={{ display: "flex", flexDirection: "column", gap: 4, maxWidth: 360 }}>
-            <span>Sub-Strand Assessed</span>
-            <select
-              value={progressSubStrandId}
-              onChange={(e) => setProgressSubStrandId(e.target.value)}
-            >
-              <option value="">General Learning Area / Select Sub-Strand</option>
-              {subStrands.map((sub) => (
-                <option key={sub.id} value={sub.id}>
-                  {sub.title}
-                </option>
-              ))}
-            </select>
-          </label>
 
           {students.length === 0 ? (
-            <div style={{ padding: 12, border: "1px dashed #ccc", borderRadius: 6 }}>
-              No learners loaded for this class yet. Ensure your `/classes/` endpoint includes
-              `students` or pass learners into the panel.
+            <div
+              style={{
+                padding: 14,
+                border: "1px dashed #cbd5e1",
+                borderRadius: 10,
+                fontSize: 13,
+                color: "#64748b",
+              }}
+            >
+              No learners found for this class and term yet.
             </div>
           ) : (
-            <div style={{ overflowX: "auto" }}>
-              <table width="100%" cellPadding={8} style={{ borderCollapse: "collapse" }}>
+            <div style={styles.tableWrap}>
+              <table style={styles.table}>
                 <thead>
-                  <tr style={{ borderBottom: "2px solid #ddd", textAlign: "left" }}>
-                    <th>Learner</th>
-                    <th>CBC Level</th>
-                    <th>Score (%)</th>
-                    <th>Teacher Comment</th>
+                  <tr>
+                    <th style={styles.th}>Learner</th>
+                    <th style={styles.th}>CBC Level</th>
+                    <th style={styles.th}>Score (%)</th>
+                    <th style={styles.th}>Teacher Comment</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1051,30 +2256,39 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                       score_percent: "",
                       teacher_comment: "",
                     };
-                    const displayName =
-                      st.full_name ||
-                      st.name ||
-                      `${st.first_name || ""} ${st.last_name || ""}`.trim() ||
-                      st.admission_number ||
-                      `Student #${st.id}`;
+                    const rStyle =
+                      RATING_STYLES[draft.rating_or_level] || RATING_STYLES.ME;
                     return (
-                      <tr key={st.id} style={{ borderBottom: "1px solid #eee" }}>
-                        <td>{displayName}</td>
-                        <td>
+                      <tr key={st.id}>
+                        <td style={{ ...styles.td, fontWeight: 600 }}>
+                          {st.full_name}
+                        </td>
+                        <td style={styles.td}>
                           <select
                             value={draft.rating_or_level}
                             onChange={(e) =>
-                              updateStudentDraft(st.id, "rating_or_level", e.target.value)
+                              updateStudentDraft(
+                                st.id,
+                                "rating_or_level",
+                                e.target.value
+                              )
                             }
+                            style={{
+                              ...styles.control,
+                              background: rStyle.bg,
+                              color: rStyle.color,
+                              borderColor: rStyle.border,
+                              fontWeight: 700,
+                            }}
                           >
                             {CBC_RATINGS.map((r) => (
                               <option key={r.code} value={r.code}>
-                                {r.code} — {r.label}
+                                {r.code} - {r.label}
                               </option>
                             ))}
                           </select>
                         </td>
-                        <td>
+                        <td style={styles.td}>
                           <input
                             type="number"
                             min={0}
@@ -1082,20 +2296,28 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                             step="0.5"
                             value={draft.score_percent}
                             onChange={(e) =>
-                              updateStudentDraft(st.id, "score_percent", e.target.value)
+                              updateStudentDraft(
+                                st.id,
+                                "score_percent",
+                                e.target.value
+                              )
                             }
-                            style={{ width: 90 }}
+                            style={{ ...styles.control, width: 92 }}
                           />
                         </td>
-                        <td>
+                        <td style={styles.td}>
                           <input
                             type="text"
                             value={draft.teacher_comment}
                             onChange={(e) =>
-                              updateStudentDraft(st.id, "teacher_comment", e.target.value)
+                              updateStudentDraft(
+                                st.id,
+                                "teacher_comment",
+                                e.target.value
+                              )
                             }
                             placeholder="Optional observation..."
-                            style={{ width: "100%" }}
+                            style={{ ...styles.control, width: "100%" }}
                           />
                         </td>
                       </tr>
@@ -1107,7 +2329,14 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
           )}
 
           <div>
-            <button type="submit" disabled={savingProgress || students.length === 0}>
+            <button
+              type="submit"
+              style={{
+                ...styles.primaryBtn,
+                opacity: savingProgress || students.length === 0 ? 0.55 : 1,
+              }}
+              disabled={savingProgress || students.length === 0}
+            >
               {savingProgress ? "Saving Progress..." : "Save Learner Progress"}
             </button>
           </div>
