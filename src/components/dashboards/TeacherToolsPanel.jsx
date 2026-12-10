@@ -116,17 +116,35 @@ function stripCurriculumNumbering(label = "") {
   return cleaned || String(label || "").trim();
 }
 
-function normalizeSchemeEntriesPostBreak(rawEntries = []) {
+function isHalfTermOrBreakEntry(entry) {
+  if (!entry) return false;
+  if (entry.is_holiday_or_break) return true;
+  const label = String(entry.break_label || entry.title || "").trim();
+  return /\b(?:half[\s-]*term|mid[\s-]*term)\b/i.test(label);
+}
+
+function isHalfTermCalendarEvent(ev) {
+  if (!ev) return false;
+  const combinedText = `${ev.title || ""} ${ev.event_type || ""} ${ev.break_label || ""}`;
+  return /\b(?:half[\s-]*term|mid[\s-]*term)\b/i.test(combinedText);
+}
+
+function normalizeSchemeEntriesPostBreak(rawEntries = [], currentTerm = "T1") {
   if (!Array.isArray(rawEntries) || rawEntries.length === 0) return [];
+
+  const isTermThree = String(currentTerm || "").toUpperCase() === "T3";
+  const filteredEntries = isTermThree
+    ? rawEntries.filter((entry) => !isHalfTermOrBreakEntry(entry))
+    : rawEntries;
 
   let currentWeek = 0;
   let nextWeekAfterBreak = null;
 
-  return rawEntries.map((entry) => {
+  return filteredEntries.map((entry) => {
     const rawWeek = Number(entry.week_number);
     const hasExplicitWeek = Number.isFinite(rawWeek) && rawWeek > 0;
 
-    if (entry.is_holiday_or_break) {
+    if (!isTermThree && entry.is_holiday_or_break) {
       const breakWeek = hasExplicitWeek ? rawWeek : Math.max(1, currentWeek + 1);
       currentWeek = breakWeek;
       nextWeekAfterBreak = breakWeek + 1;
@@ -1050,8 +1068,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   }, [currentArea]);
 
   const entries = useMemo(
-    () => normalizeSchemeEntriesPostBreak(activeScheme?.entries || []),
-    [activeScheme]
+    () => normalizeSchemeEntriesPostBreak(activeScheme?.entries || [], term),
+    [activeScheme, term]
   );
 
   function handleClassChange(nextClassId) {
@@ -1567,7 +1585,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       link.setAttribute("download", `${slug || "scheme-of-work"}.docx`);
       document.body.appendChild(link);
       link.click();
-      document.body.removeChild(link);
+      link.remove();
       URL.revokeObjectURL(url);
       showNotice("success", "Exported Scheme of Work as a Word document (.docx).");
     } catch (err) {
@@ -2025,12 +2043,20 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     );
   }
 
-  const activeBreaks = calendarEvents.filter(
-    (ev) =>
-      Number(ev.academic_year) === Number(academicYear) &&
-      ev.term === term &&
-      ev.blocks_teaching
-  );
+  const isTermThree = String(term || "").toUpperCase() === "T3";
+  const activeBreaks = calendarEvents.filter((ev) => {
+    if (
+      Number(ev.academic_year) !== Number(academicYear) ||
+      ev.term !== term ||
+      !ev.blocks_teaching
+    ) {
+      return false;
+    }
+    if (isTermThree && isHalfTermCalendarEvent(ev)) {
+      return false;
+    }
+    return true;
+  });
   const termRoman =
     term === "T1" ? "I" : term === "T2" ? "II" : term === "T3" ? "III" : term;
 
@@ -2345,7 +2371,9 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                       (ev) => `${ev.title} (${ev.start_date} to ${ev.end_date})`
                     )
                     .join(" • ")
-                : "No teaching-blocking events configured for this term."}
+                : isTermThree
+                  ? "No half-term break in Term 3; no other teaching-blocking events configured."
+                  : "No teaching-blocking events configured for this term."}
             </div>
           </form>
 
