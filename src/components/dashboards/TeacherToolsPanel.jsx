@@ -7,6 +7,13 @@ const CBC_RATINGS = [
   { code: "BE", label: "Below Expectations" },
 ];
 
+const RATING_STYLES = {
+  EE: { bg: "#dcfce7", color: "#166534", border: "#86efac" },
+  ME: { bg: "#e0e7ff", color: "#3730a3", border: "#a5b4fc" },
+  AE: { bg: "#fef3c7", color: "#92400e", border: "#fcd34d" },
+  BE: { bg: "#fee2e2", color: "#991b1b", border: "#fca5a5" },
+};
+
 const ALL_CBC_GRADES = [
   "PP1",
   "PP2",
@@ -101,41 +108,110 @@ function getDefaultLessonsPerWeek(
   return 5;
 }
 
-function formatSampleOutcomes(raw, subStrandTitle, areaName) {
-  const text = String(raw || "").trim();
-  const hasItems = /(?:^|\n)\s*[a-c]\)/i.test(text);
-  if (hasItems) {
-    return /^by the end of the lesson/i.test(text)
-      ? text
-      : `By the end of the lesson, the learner should be able to:\n${text}`;
-  }
+function stripCurriculumNumbering(label = "") {
+  const cleaned = String(label || "")
+    .trim()
+    .replace(/^(?:\d+(?:\.\d+)*\s+|\([A-Za-z0-9\s]+\)\s*)+/, "")
+    .trim();
+  return cleaned || String(label || "").trim();
+}
 
+function normalizeSchemeEntriesPostBreak(rawEntries = []) {
+  if (!Array.isArray(rawEntries) || rawEntries.length === 0) return [];
+
+  let currentWeek = 0;
+  let nextWeekAfterBreak = null;
+
+  return rawEntries.map((entry) => {
+    const rawWeek = Number(entry.week_number);
+    const hasExplicitWeek = Number.isFinite(rawWeek) && rawWeek > 0;
+
+    if (entry.is_holiday_or_break) {
+      const breakWeek = hasExplicitWeek ? rawWeek : Math.max(1, currentWeek + 1);
+      currentWeek = breakWeek;
+      nextWeekAfterBreak = breakWeek + 1;
+      return {
+        ...entry,
+        week_number: breakWeek,
+      };
+    }
+
+    if (nextWeekAfterBreak !== null) {
+      // Advance by +1 past the half-term week for the next week
+      currentWeek = hasExplicitWeek
+        ? Math.max(rawWeek, nextWeekAfterBreak)
+        : nextWeekAfterBreak;
+      nextWeekAfterBreak = null;
+    } else if (hasExplicitWeek) {
+      currentWeek = Math.max(rawWeek, currentWeek);
+    } else if (currentWeek === 0) {
+      currentWeek = 1;
+    }
+
+    return {
+      ...entry,
+      week_number: currentWeek,
+    };
+  });
+}
+
+function formatSampleOutcomes(raw, subStrandTitle, areaName) {
+  const header = "By the end of the lesson, the learner should be able to:";
   const topic =
-    String(subStrandTitle || "")
-      .replace(/^(?:\d+\.\d+\s+|\([A-Za-z0-9\s]+\)\s*)+/, "")
+    stripCurriculumNumbering(subStrandTitle)
+      .replace(/\s*\((?:PP[12]|Grade\s*[1-9])\)\s*$/i, "")
       .trim() ||
-    areaName ||
+    stripCurriculumNumbering(areaName) ||
     "the sub-strand";
 
-  return [
-    "By the end of the lesson, the learner should be able to:",
-    `a) identify key concepts and features of ${topic},`,
-    `b) demonstrate and apply skills on ${topic} accurately,`,
-    `c) appreciate the use and value of ${topic} in daily life.`,
-  ].join("\n");
+  const lines = String(raw || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line &&
+        !/^by the end of (?:the\s+)?(?:lesson|sub[\s-]*strand)\b/i.test(line)
+    );
+
+  const parsedItems = lines
+    .map((line) => {
+      const match = line.match(/^(?:[a-z]|[1-9])\)\s*(.+)$/i);
+      return (match ? match[1] : line).trim().replace(/[,;.]+$/, "");
+    })
+    .filter(Boolean)
+    .slice(0, 3);
+
+  const fallbacks = [
+    `identify key concepts and features of ${topic}`,
+    `demonstrate and apply skills on ${topic} accurately`,
+    `appreciate the use and value of ${topic} in daily life`,
+  ];
+
+  const items = [...parsedItems];
+  while (items.length < 3) {
+    items.push(fallbacks[items.length]);
+  }
+
+  const letters = ["a", "b", "c"];
+  const formatted = items.slice(0, 3).map((item, idx) => {
+    const ending = idx === 2 ? "." : ",";
+    return `${letters[idx]}) ${item}${ending}`;
+  });
+
+  return `${header}\n${formatted.join("\n")}`;
 }
 
 function formatSampleKeyInquiry(raw, subStrandTitle) {
   const text = String(raw || "").trim();
   if (text) return text;
-  const topic = String(subStrandTitle || "this sub-strand").trim();
+  const topic = stripCurriculumNumbering(subStrandTitle) || "this sub-strand";
   return `How is ${topic} applied in day-to-day life?`;
 }
 
 function formatSampleExperiences(raw, subStrandTitle) {
   const text = String(raw || "").trim();
+  const topic = stripCurriculumNumbering(subStrandTitle) || "the sub-strand";
   if (!text) {
-    const topic = String(subStrandTitle || "the sub-strand").trim();
     return `The learner is guided to:\n• use print or digital media to search for information on ${topic},\n• discuss and practise key activities related to ${topic}.`;
   }
   if (/the learner is guided to/i.test(text)) {
@@ -192,13 +268,6 @@ const ROW_STATUSES = [
   { value: "PARTIAL", label: "Partially Covered" },
   { value: "CARRIED_FORWARD", label: "Carried Forward" },
 ];
-
-const RATING_STYLES = {
-  EE: { bg: "#dcfce7", color: "#166534", border: "#86efac" },
-  ME: { bg: "#e0e7ff", color: "#3730a3", border: "#a5b4fc" },
-  AE: { bg: "#fef3c7", color: "#92400e", border: "#fcd34d" },
-  BE: { bg: "#fee2e2", color: "#991b1b", border: "#fca5a5" },
-};
 
 function getLocalDateString(date = new Date()) {
   const year = date.getFullYear();
@@ -320,10 +389,10 @@ function buildLocalLessonDraft(subStrand, areaName, className, schoolName) {
       subStrand.suggested_activities,
       subStrand.title
     ),
-    conclusion_and_reflection: `Review key points on ${subStrand.title} and record learner reflections.`,
+    conclusion_and_reflection: `Review key points on ${stripCurriculumNumbering(subStrand.title)} and record learner reflections.`,
     resources_and_notes: schoolName
-      ? `${schoolName} - ${subStrand.strand_title || areaName}`
-      : subStrand.strand_title || areaName || "",
+      ? `${schoolName} - ${stripCurriculumNumbering(subStrand.strand_title || areaName)}`
+      : stripCurriculumNumbering(subStrand.strand_title || areaName) || "",
   };
 }
 
@@ -356,7 +425,7 @@ function escapeHtml(value) {
     .replace(/"/g, "&quot;");
 }
 
-function openPrintableDocument(title, subtitle, bodyHtml) {
+function openPrintableDocument(title, subtitleHtml, metaTableHtml, bodyHtml) {
   const printWindow = window.open("", "_blank", "width=1120,height=780");
   if (!printWindow) {
     throw new Error("Pop-up blocked. Please allow pop-ups to print.");
@@ -385,7 +454,14 @@ function openPrintableDocument(title, subtitle, bodyHtml) {
         justify-content: space-between;
         font-size: 12px;
         font-weight: 700;
+        margin-bottom: 10px;
+      }
+      .details-table {
         margin-bottom: 12px;
+      }
+      .details-table .section-row td {
+        background: #f1f5f9;
+        font-weight: 700;
       }
       table {
         width: 100%;
@@ -432,7 +508,8 @@ function openPrintableDocument(title, subtitle, bodyHtml) {
   </head>
   <body>
     <div class="doc-title">${escapeHtml(title)}</div>
-    <div class="doc-meta">${subtitle}</div>
+    <div class="doc-meta">${subtitleHtml}</div>
+    ${metaTableHtml || ""}
     ${bodyHtml}
     <script>
       window.onload = function () {
@@ -443,6 +520,19 @@ function openPrintableDocument(title, subtitle, bodyHtml) {
 </html>`);
   printWindow.document.close();
 }
+
+const SCHEME_HEADERS = [
+  "Week",
+  "Lesson",
+  "Strand",
+  "Sub Strand",
+  "Lesson Learning Outcomes",
+  "Learning Experiences",
+  "Key Inquiry Questions(KIQ)",
+  "Learning Resources",
+  "Assessment",
+  "Reflection",
+];
 
 const styles = {
   page: {
@@ -569,6 +659,26 @@ const styles = {
     color: "#000000",
     lineHeight: 1.35,
   },
+  detailsTable: {
+    width: "100%",
+    borderCollapse: "collapse",
+    fontSize: 12,
+    color: "#000000",
+    background: "#ffffff",
+    marginBottom: 12,
+  },
+  detailsLabelTd: {
+    width: 210,
+    border: "1px solid #000000",
+    padding: "5px 8px",
+    fontWeight: 700,
+    color: "#000000",
+  },
+  detailsValueTd: {
+    border: "1px solid #000000",
+    padding: "5px 8px",
+    color: "#000000",
+  },
   tableWrap: {
     overflowX: "auto",
     border: "1px solid #e2e8f0",
@@ -606,6 +716,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
 
   const [schoolName, setSchoolName] = useState("");
   const [teacherName, setTeacherName] = useState("");
+  const [tscNumber, setTscNumber] = useState("");
+  const [teacherGender, setTeacherGender] = useState("");
   const [planTitle, setPlanTitle] = useState("");
   const [exportingDocx, setExportingDocx] = useState(false);
 
@@ -929,12 +1041,18 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       (strand.sub_strands || []).forEach((sub) => {
         list.push({
           ...sub,
-          strand_title: strand.title,
+          clean_title: stripCurriculumNumbering(sub.title),
+          strand_title: stripCurriculumNumbering(strand.title),
         });
       });
     });
     return list;
   }, [currentArea]);
+
+  const entries = useMemo(
+    () => normalizeSchemeEntriesPostBreak(activeScheme?.entries || []),
+    [activeScheme]
+  );
 
   function handleClassChange(nextClassId) {
     setSelectedClassroomId(nextClassId);
@@ -996,11 +1114,11 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     setRowForm((prev) => ({
       ...prev,
       sub_strand_id: String(subStrandId),
-      topic_or_work_done: prev.topic_or_work_done || found.title,
+      topic_or_work_done: prev.topic_or_work_done || found.clean_title,
       remarks:
         prev.remarks ||
         (found.learning_outcomes
-          ? `Outcome focus: ${found.learning_outcomes}`
+          ? `Outcome focus: ${formatSampleOutcomes(found.learning_outcomes, found.clean_title, currentArea?.name)}`
           : "Completed per KICD rationalized sub-strand plan."),
     }));
   }
@@ -1030,6 +1148,11 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
           ...prev,
           sub_strand_id: chosenSub ? String(chosenSub.id) : prev.sub_strand_id,
           ...res.draft,
+          learning_objectives: formatSampleOutcomes(
+            res.draft.learning_objectives || "",
+            chosenSub?.clean_title || currentArea?.name || "",
+            currentArea?.name || ""
+          ),
         }));
         showNotice(
           "success",
@@ -1239,13 +1362,78 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     }
   }
 
+  function getEntryRowValues(entry, lastStrandRef) {
+    const isOpeningRev =
+      Number(entry.week_number) === 1 && Number(entry.lesson_number) === 1;
+    const rawSubTitle = isOpeningRev
+      ? "Revision of Previous Work"
+      : entry.sub_strand_title ||
+        (typeof entry.sub_strand === "object"
+          ? entry.sub_strand?.title
+          : entry.sub_strand) ||
+        "-";
+    const subTitle = stripCurriculumNumbering(rawSubTitle);
+
+    const rawStrand = isOpeningRev
+      ? "REVISION"
+      : stripCurriculumNumbering(
+          entry.strand_title ||
+            (typeof entry.sub_strand === "object"
+              ? entry.sub_strand?.strand?.title
+              : "") ||
+            ""
+        );
+
+    let strandDisplay = "";
+    if (
+      rawStrand &&
+      rawStrand.toLowerCase() !==
+        String(lastStrandRef.current || "").toLowerCase()
+    ) {
+      strandDisplay = rawStrand.toUpperCase();
+      lastStrandRef.current = rawStrand;
+    }
+
+    const outcomesText = formatSampleOutcomes(
+      entry.specific_learning_outcomes || "",
+      subTitle,
+      currentArea?.name || ""
+    );
+    const expText = formatSampleExperiences(
+      entry.learning_experiences || "",
+      subTitle
+    );
+    const kiqText = isOpeningRev
+      ? "Which previous concepts and skills do we need to review to get ready for this term?"
+      : formatSampleKeyInquiry(entry.key_inquiry_questions || "", subTitle);
+    const resList = formatSampleResources(
+      entry,
+      currentArea?.name || "",
+      selectedGrade
+    );
+    const assList = formatSampleAssessment(entry.assessment_method);
+
+    return {
+      isOpeningRev,
+      subTitle,
+      rawStrand,
+      strandDisplay,
+      outcomesText,
+      expText,
+      kiqText,
+      resList,
+      assList,
+    };
+  }
+
   function startEditingEntry(entry) {
-    const subTitle =
+    const rawSubTitle =
       entry.sub_strand_title ||
       (typeof entry.sub_strand === "object"
         ? entry.sub_strand?.title
         : entry.sub_strand) ||
       "";
+    const subTitle = stripCurriculumNumbering(rawSubTitle);
     setEditingEntryId(entry.id);
     setEntryDraft({
       specific_learning_outcomes: formatSampleOutcomes(
@@ -1276,12 +1464,20 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
 
   async function handleSaveEntryEdit(entryId) {
     setSavingEntryId(entryId);
+    const normalizedDraft = {
+      ...entryDraft,
+      specific_learning_outcomes: formatSampleOutcomes(
+        entryDraft.specific_learning_outcomes,
+        currentArea?.name || "",
+        currentArea?.name || ""
+      ),
+    };
     try {
       const updated = await apiRequest(
         `${apiBase}/tools/scheme-entries/${entryId}/`,
         {
           method: "PATCH",
-          body: JSON.stringify(entryDraft),
+          body: JSON.stringify(normalizedDraft),
         }
       );
       setActiveScheme((prev) => {
@@ -1289,7 +1485,9 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         return {
           ...prev,
           entries: prev.entries.map((item) =>
-            item.id === entryId ? { ...item, ...updated, ...entryDraft } : item
+            item.id === entryId
+              ? { ...item, ...updated, ...normalizedDraft }
+              : item
           ),
         };
       });
@@ -1335,6 +1533,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       const params = new URLSearchParams();
       if (schoolName.trim()) params.set("school_name", schoolName.trim());
       if (teacherName.trim()) params.set("teacher_name", teacherName.trim());
+      if (tscNumber.trim()) params.set("tsc_number", tscNumber.trim());
+      if (teacherGender.trim()) params.set("gender", teacherGender.trim());
       if (planTitle.trim()) params.set("title", planTitle.trim());
       const query = params.toString() ? `?${params.toString()}` : "";
 
@@ -1367,7 +1567,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       link.setAttribute("download", `${slug || "scheme-of-work"}.docx`);
       document.body.appendChild(link);
       link.click();
-      link.remove();
+      document.body.removeChild(link);
       URL.revokeObjectURL(url);
       showNotice("success", "Exported Scheme of Work as a Word document (.docx).");
     } catch (err) {
@@ -1378,31 +1578,19 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   }
 
   function handleExportSchemeCsv() {
-    const schemeEntries = activeScheme?.entries || [];
-    if (!schemeEntries.length) {
+    if (!entries.length) {
       showNotice("error", "No scheme entries available to export.");
       return;
     }
     const heading =
       planTitle.trim() ||
       `${selectedGrade} ${currentArea?.name || "LEARNING AREA"} SCHEMES OF WORK (${term} ${academicYear})`;
-    let lastStrandCsv = "";
+    const lastStrandRef = { current: "" };
     const rows = [
-      [
-        "Wk",
-        "LSN",
-        "strand",
-        "Sub-strand",
-        "Lesson Learning Outcomes",
-        "Key Inquiry Question(s)",
-        "Learning Experiences",
-        "Learning Resources",
-        "Assessment Methods",
-        "Refl",
-      ],
-      ...schemeEntries.map((entry) => {
+      SCHEME_HEADERS,
+      ...entries.map((entry) => {
         if (entry.is_holiday_or_break) {
-          lastStrandCsv = "";
+          lastStrandRef.current = "";
           return [
             entry.week_number ?? "",
             "",
@@ -1416,50 +1604,18 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             "",
           ];
         }
-        const isOpeningRev =
-          Number(entry.week_number) === 1 && Number(entry.lesson_number) === 1;
-        const subTitle = isOpeningRev
-          ? "Revision of Previous Work"
-          : entry.sub_strand_title ||
-            (typeof entry.sub_strand === "object"
-              ? entry.sub_strand?.title
-              : entry.sub_strand) ||
-            "";
-        const rawStrand = isOpeningRev
-          ? "REVISION"
-          : entry.strand_title ||
-            (typeof entry.sub_strand === "object"
-              ? entry.sub_strand?.strand?.title
-              : "") ||
-            "";
-        let strandDisplay = "";
-        if (rawStrand && rawStrand.toLowerCase() !== lastStrandCsv.toLowerCase()) {
-          strandDisplay = rawStrand.toUpperCase();
-          lastStrandCsv = rawStrand;
-        }
+        const rowData = getEntryRowValues(entry, lastStrandRef);
 
         return [
           entry.week_number ?? "",
           entry.lesson_number ?? "",
-          strandDisplay,
-          subTitle,
-          formatSampleOutcomes(
-            entry.specific_learning_outcomes || "",
-            subTitle,
-            currentArea?.name || ""
-          ),
-          formatSampleKeyInquiry(entry.key_inquiry_questions || "", subTitle),
-          formatSampleExperiences(entry.learning_experiences || "", subTitle),
-          formatSampleResources(
-            entry,
-            currentArea?.name || "",
-            selectedGrade
-          )
-            .map((r) => `• ${r}`)
-            .join("\n"),
-          formatSampleAssessment(entry.assessment_method)
-            .map((a) => `• ${a}`)
-            .join("\n"),
+          rowData.strandDisplay,
+          rowData.subTitle,
+          rowData.outcomesText,
+          rowData.expText,
+          rowData.kiqText,
+          rowData.resList.map((r) => `• ${r}`).join("\n"),
+          rowData.assList.map((a) => `• ${a}`).join("\n"),
           entry.reflection || "",
         ];
       }),
@@ -1473,85 +1629,58 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   }
 
   function handlePrintScheme() {
-    const schemeEntries = activeScheme?.entries || [];
-    if (!schemeEntries.length) {
+    if (!entries.length) {
       showNotice("error", "No scheme entries available to print.");
       return;
     }
-    const title =
-      planTitle.trim() ||
-      `${selectedGrade} ${(currentArea?.name || "LEARNING AREA").toUpperCase()} SCHEMES OF WORK`;
+    const title = planTitle.trim() || "SCHEME OF WORK TEMPLATE";
     const termRoman =
       term === "T1" ? "I" : term === "T2" ? "II" : term === "T3" ? "III" : term;
+    const schoolVal = schoolName.trim() || ".................................";
+    const teacherVal = teacherName.trim() || ".................................";
+    const tscVal = tscNumber.trim() || "......................";
+    const genderVal = teacherGender.trim() || "......................";
+
     const subtitleHtml = `
-      <span>SCHOOL: ${escapeHtml(schoolName.trim() || ".................................")}</span>
+      <span>SCHOOL: ${escapeHtml(schoolVal)}</span>
       <span>TERM: ${escapeHtml(termRoman)} (${escapeHtml(academicYear)})</span>
-      <span>TEACHERS NAME: ${escapeHtml(teacherName.trim() || ".................................")}</span>
+      <span>TEACHERS NAME: ${escapeHtml(teacherVal)}</span>
     `;
 
-    let lastStrandPrint = "";
-    const tableRows = schemeEntries
+    const metaTableHtml = `<table class="details-table">
+      <tbody>
+        <tr class="section-row"><td colspan="2">Administrative Details</td></tr>
+        <tr><td><strong>School</strong></td><td>${escapeHtml(schoolVal)}</td></tr>
+        <tr><td><strong>Year</strong></td><td>${escapeHtml(academicYear)}</td></tr>
+        <tr><td><strong>Term</strong></td><td>Term ${escapeHtml(termRoman)}</td></tr>
+        <tr><td><strong>Subject/Learning Area</strong></td><td>${escapeHtml(currentArea?.name || "")}</td></tr>
+        <tr><td><strong>Grade</strong></td><td>${escapeHtml(selectedGrade)}</td></tr>
+        <tr class="section-row"><td><strong>Teacher's Details</strong></td><td>Name: ${escapeHtml(teacherVal)} &nbsp;&nbsp;&nbsp; TSC: ${escapeHtml(tscVal)} &nbsp;&nbsp;&nbsp; Gender: ${escapeHtml(genderVal)}</td></tr>
+      </tbody>
+    </table>`;
+
+    const lastStrandRef = { current: "" };
+    const tableRows = entries
       .map((entry) => {
         if (entry.is_holiday_or_break) {
-          lastStrandPrint = "";
+          lastStrandRef.current = "";
           return `<tr class="break-row">
             <td>${escapeHtml(entry.week_number ?? "")}</td>
             <td colspan="9">${escapeHtml(entry.break_label || "HALF TERM")}</td>
           </tr>`;
         }
-        const isOpeningRev =
-          Number(entry.week_number) === 1 && Number(entry.lesson_number) === 1;
-        const subTitle = isOpeningRev
-          ? "Revision of Previous Work"
-          : entry.sub_strand_title ||
-            (typeof entry.sub_strand === "object"
-              ? entry.sub_strand?.title
-              : entry.sub_strand) ||
-            "-";
-        const rawStrand = isOpeningRev
-          ? "REVISION"
-          : entry.strand_title ||
-            (typeof entry.sub_strand === "object"
-              ? entry.sub_strand?.strand?.title
-              : "") ||
-            "";
-        let strandDisplay = "";
-        if (rawStrand && rawStrand.toLowerCase() !== lastStrandPrint.toLowerCase()) {
-          strandDisplay = rawStrand.toUpperCase();
-          lastStrandPrint = rawStrand;
-        }
-        const outcomesText = formatSampleOutcomes(
-          entry.specific_learning_outcomes || "",
-          subTitle,
-          currentArea?.name || ""
-        );
-        const kiqText = formatSampleKeyInquiry(
-          entry.key_inquiry_questions || "",
-          subTitle
-        );
-        const expText = formatSampleExperiences(
-          entry.learning_experiences || "",
-          subTitle
-        );
-        const resText = formatSampleResources(
-          entry,
-          currentArea?.name || "",
-          selectedGrade
-        )
-          .map((r) => `• ${r}`)
-          .join("\n");
-        const assText = formatSampleAssessment(entry.assessment_method)
-          .map((a) => `• ${a}`)
-          .join("\n");
+        const rowData = getEntryRowValues(entry, lastStrandRef);
+        const resText = rowData.resList.map((r) => `• ${r}`).join("\n");
+        const assText = rowData.assList.map((a) => `• ${a}`).join("\n");
 
         return `<tr>
           <td>${escapeHtml(entry.week_number ?? "")}</td>
           <td>${escapeHtml(entry.lesson_number ?? "")}</td>
-          <td><strong>${escapeHtml(strandDisplay)}</strong></td>
-          <td>${escapeHtml(subTitle)}</td>
-          <td>${escapeHtml(outcomesText)}</td>
-          <td>${escapeHtml(kiqText)}</td>
-          <td>${escapeHtml(expText)}</td>
+          <td><strong>${escapeHtml(rowData.strandDisplay)}</strong></td>
+          <td>${escapeHtml(rowData.subTitle)}</td>
+          <td>${escapeHtml(rowData.outcomesText)}</td>
+          <td>${escapeHtml(rowData.expText)}</td>
+          <td>${escapeHtml(rowData.kiqText)}</td>
           <td>${escapeHtml(resText)}</td>
           <td>${escapeHtml(assText)}</td>
           <td>${escapeHtml(entry.reflection || "")}</td>
@@ -1563,19 +1692,11 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       openPrintableDocument(
         title,
         subtitleHtml,
+        metaTableHtml,
         `<table>
           <thead>
             <tr>
-              <th>Wk</th>
-              <th>LSN</th>
-              <th>strand</th>
-              <th>Sub-strand</th>
-              <th>Lesson Learning Outcomes</th>
-              <th>Key Inquiry Question(s)</th>
-              <th>Learning Experiences</th>
-              <th>Learning Resources</th>
-              <th>Assessment Methods</th>
-              <th>Refl</th>
+              ${SCHEME_HEADERS.map((h) => `<th>${escapeHtml(h)}</th>`).join("")}
             </tr>
           </thead>
           <tbody>${tableRows}</tbody>
@@ -1603,6 +1724,11 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         currentClass?.name,
         schoolName
       );
+      const cleanOutcomes = formatSampleOutcomes(
+        lessonForm.learning_objectives || fallbackDraft.learning_objectives,
+        chosenSub?.clean_title || currentArea?.name || "",
+        currentArea?.name || ""
+      );
       const created = await apiRequest(`${apiBase}/tools/lesson-plans/`, {
         method: "POST",
         body: JSON.stringify({
@@ -1612,8 +1738,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             : null,
           lesson_date: lessonForm.lesson_date,
           duration_minutes: Number(lessonForm.duration_minutes) || 35,
-          learning_objectives:
-            lessonForm.learning_objectives || fallbackDraft.learning_objectives,
+          learning_objectives: cleanOutcomes,
           introduction: lessonForm.introduction || fallbackDraft.introduction,
           lesson_development:
             lessonForm.lesson_development || fallbackDraft.lesson_development,
@@ -1705,7 +1830,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       .join("");
 
     try {
-      openPrintableDocument(title, subtitleHtml, cardsHtml);
+      openPrintableDocument(title, subtitleHtml, "", cardsHtml);
     } catch (err) {
       showNotice("error", err.message);
     }
@@ -1723,8 +1848,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         (s) => String(s.id) === String(rowForm.sub_strand_id)
       );
       const topicValue =
-        rowForm.topic_or_work_done.trim() ||
-        chosenSub?.title ||
+        stripCurriculumNumbering(rowForm.topic_or_work_done).trim() ||
+        chosenSub?.clean_title ||
         currentArea?.name ||
         "Sub-Strand Lesson";
 
@@ -1739,7 +1864,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         remarks:
           rowForm.remarks ||
           (chosenSub?.learning_outcomes
-            ? `Outcomes addressed: ${chosenSub.learning_outcomes}`
+            ? `Outcomes addressed: ${formatSampleOutcomes(chosenSub.learning_outcomes, chosenSub.clean_title, currentArea?.name)}`
             : ""),
         area_name: currentArea.name,
         grade_label: selectedGrade,
@@ -1900,7 +2025,6 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     );
   }
 
-  const entries = activeScheme?.entries || [];
   const activeBreaks = calendarEvents.filter(
     (ev) =>
       Number(ev.academic_year) === Number(academicYear) &&
@@ -1910,7 +2034,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   const termRoman =
     term === "T1" ? "I" : term === "T2" ? "II" : term === "T3" ? "III" : term;
 
-  let lastRenderedStrand = "";
+  const lastRenderedStrandRef = { current: "" };
 
   return (
     <div style={styles.page}>
@@ -1997,7 +2121,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             marginBottom: 10,
           }}
         >
-          Header Details (Auto-Defaulted If Left Blank)
+          Administrative &amp; Teacher&apos;s Details (Auto-Defaulted If Left Blank)
         </div>
         <div style={styles.grid}>
           <label style={styles.field}>
@@ -2012,7 +2136,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
           </label>
 
           <label style={styles.field}>
-            <span>Teachers Name</span>
+            <span>Teacher&apos;s Name</span>
             <input
               type="text"
               style={styles.control}
@@ -2023,15 +2147,33 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
           </label>
 
           <label style={styles.field}>
+            <span>TSC Number</span>
+            <input
+              type="text"
+              style={styles.control}
+              placeholder="e.g. 123456"
+              value={tscNumber}
+              onChange={(e) => setTscNumber(e.target.value)}
+            />
+          </label>
+
+          <label style={styles.field}>
+            <span>Gender</span>
+            <input
+              type="text"
+              style={styles.control}
+              placeholder="e.g. Male / Female"
+              value={teacherGender}
+              onChange={(e) => setTeacherGender(e.target.value)}
+            />
+          </label>
+
+          <label style={styles.field}>
             <span>Plan / Scheme Title</span>
             <input
               type="text"
               style={styles.control}
-              placeholder={
-                currentArea
-                  ? `${selectedGrade} ${currentArea.name.toUpperCase()} SCHEMES OF WORK`
-                  : "Auto-named from grade & learning area"
-              }
+              placeholder="SCHEME OF WORK TEMPLATE"
               value={planTitle}
               onChange={(e) => setPlanTitle(e.target.value)}
             />
@@ -2280,10 +2422,10 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                 </div>
               </div>
 
-              <div style={styles.sampleTableWrap}>
+              <div style={{ ...styles.sampleTableWrap, padding: 12 }}>
                 <div
                   style={{
-                    padding: "14px 12px 8px",
+                    padding: "4px 4px 10px",
                     textAlign: "center",
                     fontSize: 16,
                     fontWeight: 700,
@@ -2291,61 +2433,82 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                     color: "#000000",
                   }}
                 >
-                  {planTitle.trim() ||
-                    `${selectedGrade} ${(currentArea?.name || "LEARNING AREA").toUpperCase()} SCHEMES OF WORK`}
+                  {planTitle.trim() || "SCHEME OF WORK TEMPLATE"}
                 </div>
 
-                <div
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    justifyContent: "space-between",
-                    gap: 12,
-                    padding: "4px 12px 12px",
-                    fontSize: 12,
-                    fontWeight: 700,
-                    color: "#000000",
-                  }}
-                >
-                  <span>
-                    SCHOOL{" "}
-                    {schoolName.trim() || "................................."}
-                  </span>
-                  <span>
-                    TERM {termRoman} ({academicYear})
-                  </span>
-                  <span>
-                    TEACHERS NAME{" "}
-                    {teacherName.trim() || "................................."}
-                  </span>
-                </div>
+                <table style={styles.detailsTable}>
+                  <tbody>
+                    <tr style={{ background: "#f1f5f9" }}>
+                      <td colSpan={2} style={styles.detailsLabelTd}>
+                        Administrative Details
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style={styles.detailsLabelTd}>School</td>
+                      <td style={styles.detailsValueTd}>
+                        {schoolName.trim() || "................................."}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style={styles.detailsLabelTd}>Year</td>
+                      <td style={styles.detailsValueTd}>{academicYear}</td>
+                    </tr>
+                    <tr>
+                      <td style={styles.detailsLabelTd}>Term</td>
+                      <td style={styles.detailsValueTd}>Term {termRoman}</td>
+                    </tr>
+                    <tr>
+                      <td style={styles.detailsLabelTd}>
+                        Subject/Learning Area
+                      </td>
+                      <td style={styles.detailsValueTd}>
+                        {currentArea?.name || ""}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style={styles.detailsLabelTd}>Grade</td>
+                      <td style={styles.detailsValueTd}>{selectedGrade}</td>
+                    </tr>
+                    <tr style={{ background: "#f1f5f9" }}>
+                      <td style={styles.detailsLabelTd}>Teacher&apos;s Details</td>
+                      <td style={styles.detailsValueTd}>
+                        Name:{" "}
+                        {teacherName.trim() || "................................."}
+                        &nbsp;&nbsp;&nbsp;TSC:{" "}
+                        {tscNumber.trim() || "......................"}
+                        &nbsp;&nbsp;&nbsp;Gender:{" "}
+                        {teacherGender.trim() || "......................"}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
 
                 <table style={styles.sampleTable}>
                   <thead>
                     <tr>
-                      <th style={{ ...styles.sampleTh, width: 38 }}>Wk</th>
-                      <th style={{ ...styles.sampleTh, width: 42 }}>LSN</th>
-                      <th style={{ ...styles.sampleTh, width: 120 }}>strand</th>
-                      <th style={{ ...styles.sampleTh, width: 125 }}>
-                        Sub-strand
+                      <th style={{ ...styles.sampleTh, width: 48 }}>Week</th>
+                      <th style={{ ...styles.sampleTh, width: 54 }}>Lesson</th>
+                      <th style={{ ...styles.sampleTh, width: 125 }}>Strand</th>
+                      <th style={{ ...styles.sampleTh, width: 130 }}>
+                        Sub Strand
                       </th>
                       <th style={{ ...styles.sampleTh, minWidth: 230 }}>
                         Lesson Learning Outcomes
                       </th>
-                      <th style={{ ...styles.sampleTh, minWidth: 130 }}>
-                        Key Inquiry Question(s)
-                      </th>
                       <th style={{ ...styles.sampleTh, minWidth: 185 }}>
                         Learning Experiences
+                      </th>
+                      <th style={{ ...styles.sampleTh, minWidth: 140 }}>
+                        Key Inquiry Questions(KIQ)
                       </th>
                       <th style={{ ...styles.sampleTh, minWidth: 165 }}>
                         Learning Resources
                       </th>
                       <th style={{ ...styles.sampleTh, minWidth: 125 }}>
-                        Assessment Methods
+                        Assessment
                       </th>
                       <th style={{ ...styles.sampleTh, minWidth: 120 }}>
-                        Refl
+                        Reflection
                       </th>
                       <th style={{ ...styles.sampleTh, width: 70 }}>Edit</th>
                     </tr>
@@ -2353,7 +2516,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                   <tbody>
                     {entries.map((entry) => {
                       if (entry.is_holiday_or_break) {
-                        lastRenderedStrand = "";
+                        lastRenderedStrandRef.current = "";
                         return (
                           <tr
                             key={entry.id}
@@ -2383,55 +2546,9 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                       }
 
                       const isEditing = editingEntryId === entry.id;
-                      const isOpeningRev =
-                        Number(entry.week_number) === 1 &&
-                        Number(entry.lesson_number) === 1;
-                      const subTitle = isOpeningRev
-                        ? "Revision of Previous Work"
-                        : entry.sub_strand_title ||
-                          (typeof entry.sub_strand === "object"
-                            ? entry.sub_strand?.title
-                            : entry.sub_strand) ||
-                          "-";
-                      const rawStrand = isOpeningRev
-                        ? "REVISION"
-                        : entry.strand_title ||
-                          (typeof entry.sub_strand === "object"
-                            ? entry.sub_strand?.strand?.title
-                            : "") ||
-                          "";
-                      let strandDisplay = "";
-                      if (
-                        rawStrand &&
-                        rawStrand.toLowerCase() !==
-                          lastRenderedStrand.toLowerCase()
-                      ) {
-                        strandDisplay = rawStrand.toUpperCase();
-                        lastRenderedStrand = rawStrand;
-                      }
-
-                      const outcomesText = formatSampleOutcomes(
-                        entry.specific_learning_outcomes || "",
-                        subTitle,
-                        currentArea?.name || ""
-                      );
-                      const kiqText = isOpeningRev
-                        ? "Which previous concepts and skills do we need to review to get ready for this term?"
-                        : formatSampleKeyInquiry(
-                            entry.key_inquiry_questions || "",
-                            subTitle
-                          );
-                      const expText = formatSampleExperiences(
-                        entry.learning_experiences || "",
-                        subTitle
-                      );
-                      const resList = formatSampleResources(
+                      const rowData = getEntryRowValues(
                         entry,
-                        currentArea?.name || "",
-                        selectedGrade
-                      );
-                      const assList = formatSampleAssessment(
-                        entry.assessment_method
+                        lastRenderedStrandRef
                       );
 
                       return (
@@ -2460,9 +2577,9 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                               textTransform: "uppercase",
                             }}
                           >
-                            {strandDisplay}
+                            {rowData.strandDisplay}
                           </td>
-                          <td style={styles.sampleTd}>{subTitle}</td>
+                          <td style={styles.sampleTd}>{rowData.subTitle}</td>
                           <td
                             style={{
                               ...styles.sampleTd,
@@ -2482,16 +2599,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                                 }
                               />
                             ) : (
-                              outcomesText
+                              rowData.outcomesText
                             )}
-                          </td>
-                          <td
-                            style={{
-                              ...styles.sampleTd,
-                              whiteSpace: "pre-line",
-                            }}
-                          >
-                            {kiqText}
                           </td>
                           <td
                             style={{
@@ -2512,8 +2621,16 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                                 }
                               />
                             ) : (
-                              expText
+                              rowData.expText
                             )}
+                          </td>
+                          <td
+                            style={{
+                              ...styles.sampleTd,
+                              whiteSpace: "pre-line",
+                            }}
+                          >
+                            {rowData.kiqText}
                           </td>
                           <td style={styles.sampleTd}>
                             <ul
@@ -2523,7 +2640,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                                 listStyleType: "disc",
                               }}
                             >
-                              {resList.map((item, idx) => (
+                              {rowData.resList.map((item, idx) => (
                                 <li key={idx}>{item}</li>
                               ))}
                             </ul>
@@ -2549,7 +2666,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                                   listStyleType: "disc",
                                 }}
                               >
-                                {assList.map((item, idx) => (
+                                {rowData.assList.map((item, idx) => (
                                   <li key={idx}>{item}</li>
                                 ))}
                               </ul>
@@ -2695,7 +2812,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                   <option value="">Select Sub-Strand</option>
                   {subStrands.map((sub) => (
                     <option key={sub.id} value={sub.id}>
-                      {sub.title}
+                      {sub.clean_title}
                     </option>
                   ))}
                 </select>
@@ -2894,7 +3011,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                   <option value="">Select Sub-Strand</option>
                   {subStrands.map((sub) => (
                     <option key={sub.id} value={sub.id}>
-                      {sub.title}
+                      {sub.clean_title}
                     </option>
                   ))}
                 </select>
@@ -3025,7 +3142,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                   >
                     <div>
                       <strong>{item.date_taught}</strong> -{" "}
-                      {item.topic_or_work_done}{" "}
+                      {stripCurriculumNumbering(item.topic_or_work_done)}{" "}
                       <span
                         style={{
                           marginLeft: 6,
@@ -3085,7 +3202,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                 <option value="">General Learning Area / Select Sub-Strand</option>
                 {subStrands.map((sub) => (
                   <option key={sub.id} value={sub.id}>
-                    {sub.title}
+                    {sub.clean_title}
                   </option>
                 ))}
               </select>
