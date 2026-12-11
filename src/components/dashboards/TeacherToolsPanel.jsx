@@ -175,7 +175,6 @@ function normalizeSchemeEntriesPostBreak(rawEntries = [], currentTerm = "T1") {
     }
 
     if (nextWeekAfterBreak !== null) {
-      // Advance by +1 past the half-term week for the next week
       currentWeek = hasExplicitWeek
         ? Math.max(rawWeek, nextWeekAfterBreak)
         : nextWeekAfterBreak;
@@ -464,8 +463,7 @@ function buildLocalLessonDraft(
   const cleanArea = stripCurriculumNumbering(areaName) || "Learning Area";
   const cleanStrand =
     stripCurriculumNumbering(subStrand?.strand_title) || cleanArea;
-  const topic =
-    stripCurriculumNumbering(subStrand?.title) || cleanArea;
+  const topic = stripCurriculumNumbering(subStrand?.title) || cleanArea;
 
   const kiq =
     String(subStrand?.key_inquiry_questions || "").trim() ||
@@ -853,6 +851,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   const [planTitle, setPlanTitle] = useState("");
   const [exportingDocx, setExportingDocx] = useState(false);
   const [exportingRecordsDocx, setExportingRecordsDocx] = useState(false);
+  const [exportingProgressDocx, setExportingProgressDocx] = useState(false);
   const [exportingLessonId, setExportingLessonId] = useState(null);
 
   const [areas, setAreas] = useState([]);
@@ -1324,7 +1323,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         setLessonForm((prev) => ({
           ...prev,
           sub_strand_id: chosenSub ? String(chosenSub.id) : prev.sub_strand_id,
-          strand_title: d.strand || prev.strand_title || chosenSub?.strand_title || "",
+          strand_title:
+            d.strand || prev.strand_title || chosenSub?.strand_title || "",
           sub_strand_title: topicLabel,
           learning_objectives: formattedOutcomes,
           key_inquiry_question:
@@ -1457,7 +1457,6 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         }));
         setStudents(mappedStudents);
 
-        // Auto-populate roll counts if roster provides gender or total count and form is at 0
         if (mappedStudents.length > 0) {
           let bCount = 0;
           let gCount = 0;
@@ -1971,8 +1970,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         schoolName.trim() ||
         "........................................",
       date: formatDisplayDate(plan.lesson_date || todayStr),
-      learningArea:
-        plan.area_name || currentArea?.name || "Learning Area",
+      learningArea: plan.area_name || currentArea?.name || "Learning Area",
       time:
         plan.time_slot ||
         lessonForm.time_slot ||
@@ -1984,8 +1982,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         plan.teacher_name ||
         teacherName.trim() ||
         "........................................",
-      tscNo:
-        plan.tsc_number || tscNumber.trim() || "....................",
+      tscNo: plan.tsc_number || tscNumber.trim() || "....................",
       boys,
       girls,
       total,
@@ -2429,7 +2426,9 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     setExportingRecordsDocx(true);
     try {
       const params = new URLSearchParams();
-      if (selectedClassroomId) params.set("classroom", String(selectedClassroomId));
+      if (selectedClassroomId) {
+        params.set("classroom", String(selectedClassroomId));
+      }
       if (selectedAreaId) params.set("area", String(selectedAreaId));
       if (currentArea?.name) params.set("area_name", currentArea.name);
       if (selectedGrade) params.set("grade_label", selectedGrade);
@@ -2593,6 +2592,73 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       showNotice("error", `Failed to save learner progress: ${err.message}`);
     } finally {
       setSavingProgress(false);
+    }
+  }
+
+  async function handleExportProgressDocx() {
+    if (!selectedClassroomId || !currentArea) {
+      showNotice("error", "Please select a class and a learning area.");
+      return;
+    }
+    if (!students.length) {
+      showNotice("error", "No learners available to export as Word.");
+      return;
+    }
+
+    setExportingProgressDocx(true);
+    try {
+      const params = new URLSearchParams({
+        classroom: String(selectedClassroomId),
+        term,
+        academic_year: String(academicYear),
+      });
+      if (selectedAreaId) params.set("area", String(selectedAreaId));
+      if (progressSubStrandId) {
+        params.set("sub_strand", String(progressSubStrandId));
+      }
+      if (currentArea?.name) params.set("area_name", currentArea.name);
+      if (selectedGrade) params.set("grade_label", selectedGrade);
+      if (schoolName.trim()) params.set("school_name", schoolName.trim());
+      if (teacherName.trim()) params.set("teacher_name", teacherName.trim());
+      if (tscNumber.trim()) params.set("tsc_number", tscNumber.trim());
+      if (planTitle.trim()) params.set("title", planTitle.trim());
+
+      const res = await fetch(
+        `${apiBase}/tools/learner-progress/export-docx/?${params.toString()}`,
+        {
+          method: "GET",
+          headers: { ...getAuthHeaders(false) },
+        }
+      );
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(
+          errData.detail || `Learner Progress .docx export failed (${res.status})`
+        );
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const slug = (
+        planTitle.trim() ||
+        `learner-progress-${selectedGrade}-${currentArea?.name || "area"}-${term}-${academicYear}`
+      )
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+      link.href = url;
+      link.setAttribute("download", `${slug || "learner-progress"}.docx`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      showNotice("success", "Exported Learner Progress as a Word document (.docx).");
+    } catch (err) {
+      showNotice("error", `Learner progress Word export error: ${err.message}`);
+    } finally {
+      setExportingProgressDocx(false);
     }
   }
 
@@ -4044,6 +4110,21 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                   onClick={handleClearScores}
                 >
                   Clear Scores
+                </button>
+                <button
+                  type="button"
+                  style={{
+                    ...styles.primaryBtn,
+                    padding: "8px 14px",
+                    fontSize: 12,
+                    opacity: exportingProgressDocx ? 0.65 : 1,
+                  }}
+                  disabled={exportingProgressDocx}
+                  onClick={handleExportProgressDocx}
+                >
+                  {exportingProgressDocx
+                    ? "Exporting .docx..."
+                    : "Export Word (.docx)"}
                 </button>
               </div>
             )}
