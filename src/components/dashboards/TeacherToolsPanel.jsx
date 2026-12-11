@@ -330,6 +330,17 @@ function formatSampleResources(entry, areaName, gradeLabel) {
     return fromEntry.map((item) => item.replace(/^•\s*/, "").trim());
   }
 
+  const suggestedRaw = String(
+    entry?.suggested_resources || entry?.resources_and_notes || ""
+  ).trim();
+  if (suggestedRaw) {
+    const parsed = suggestedRaw
+      .split(/\r?\n|;/)
+      .map((item) => item.replace(/^[•\-*]\s*/, "").trim())
+      .filter(Boolean);
+    if (parsed.length > 0) return parsed;
+  }
+
   const shortArea = String(areaName || "Learning Area")
     .replace(/Pre-Technical Studies/i, "Pretech. Studies")
     .trim();
@@ -469,8 +480,11 @@ function buildLocalLessonDraft(
     String(subStrand?.key_inquiry_questions || "").trim() ||
     `How do the properties and applications of ${topic} relate to everyday life?`;
 
+  const suggestedRes = String(
+    subStrand?.suggested_resources || subStrand?.resources_and_notes || ""
+  ).trim();
   const resources =
-    String(subStrand?.resources_and_notes || "").trim() ||
+    suggestedRes ||
     `Charts, realia/models, approved ${gradeLabel || ""} ${cleanArea} Learner's Book, laptop/projector displaying visuals on ${topic}.`.trim();
 
   const intro = `The learner responds to the following question;\nWhat is the meaning of the term ${topic.toLowerCase()}?`;
@@ -481,7 +495,10 @@ function buildLocalLessonDraft(
   const dev = `Step 1:\n${step1}\n\nStep 2:\n${step2}\n\nStep 3:\n${step3}`;
 
   const conclusion = `Learners are guided in giving more examples of ${topic}.`;
-  const extendedActivity = `Learners to classify examples of ${topic} at home with the help of the guardian.`;
+  const nonFormal = String(subStrand?.non_formal_activities || "").trim();
+  const extendedActivity = nonFormal
+    ? `Learners to classify examples of ${topic} at home with the help of the guardian. Non-formal activity: ${nonFormal}`
+    : `Learners to classify examples of ${topic} at home with the help of the guardian.`;
 
   return {
     strand_title: cleanStrand,
@@ -1195,6 +1212,14 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     return list;
   }, [currentArea]);
 
+  const activeSubStrandObj = useMemo(
+    () =>
+      subStrands.find(
+        (s) => String(s.id) === String(lessonForm.sub_strand_id)
+      ) || null,
+    [subStrands, lessonForm.sub_strand_id]
+  );
+
   const entries = useMemo(
     () => normalizeSchemeEntriesPostBreak(activeScheme?.entries || [], term),
     [activeScheme, term]
@@ -1264,14 +1289,26 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       sub_strand_id: String(subStrandId),
       ...drafted,
     }));
+    const remarkParts = [];
+    if (found.learning_outcomes) {
+      remarkParts.push(
+        `Outcome focus: ${formatSampleOutcomes(found.learning_outcomes, found.clean_title, currentArea?.name)}`
+      );
+    }
+    if (found.assessment_methods) {
+      remarkParts.push(`Assessment: ${found.assessment_methods}`);
+    }
+    if (found.non_formal_activities) {
+      remarkParts.push(`Non-formal: ${found.non_formal_activities}`);
+    }
     setRowForm((prev) => ({
       ...prev,
       sub_strand_id: String(subStrandId),
       topic_or_work_done: prev.topic_or_work_done || found.clean_title,
       remarks:
         prev.remarks ||
-        (found.learning_outcomes
-          ? `Outcome focus: ${formatSampleOutcomes(found.learning_outcomes, found.clean_title, currentArea?.name)}`
+        (remarkParts.length
+          ? remarkParts.join(" | ")
           : "Completed per KICD rationalized sub strand plan."),
     }));
   }
@@ -1319,6 +1356,10 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
           topicLabel
         );
         const combinedDev = `Step 1:\n${steps.step1}\n\nStep 2:\n${steps.step2}\n\nStep 3:\n${steps.step3}`;
+        const nonFormalNote = chosenSub?.non_formal_activities
+          ? `\nNon-formal activity: ${chosenSub.non_formal_activities}`
+          : "";
+        const mergedExtended = `${d.extended_activity || prev.extended_activity || ""}${nonFormalNote}`.trim();
 
         setLessonForm((prev) => ({
           ...prev,
@@ -1329,19 +1370,25 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
           learning_objectives: formattedOutcomes,
           key_inquiry_question:
             d.key_inquiry_question || prev.key_inquiry_question,
-          learning_resources: d.learning_resources || prev.learning_resources,
+          learning_resources:
+            d.learning_resources ||
+            chosenSub?.suggested_resources ||
+            prev.learning_resources,
           introduction: d.introduction || prev.introduction,
           step_1: steps.step1,
           step_2: steps.step2,
           step_3: steps.step3,
           lesson_development: combinedDev,
           conclusion: d.conclusion || prev.conclusion,
-          extended_activity: d.extended_activity || prev.extended_activity,
+          extended_activity: mergedExtended,
           reflection: d.reflection ?? prev.reflection ?? "",
           conclusion_and_reflection:
             d.conclusion_and_reflection ||
-            `Conclusion:\n${d.conclusion || prev.conclusion}\n\nExtended Activity:\n${d.extended_activity || prev.extended_activity}`,
-          resources_and_notes: d.learning_resources || prev.resources_and_notes,
+            `Conclusion:\n${d.conclusion || prev.conclusion}\n\nExtended Activity:\n${mergedExtended}`,
+          resources_and_notes:
+            d.learning_resources ||
+            chosenSub?.suggested_resources ||
+            prev.resources_and_notes,
         }));
         showNotice(
           "success",
@@ -1576,23 +1623,20 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   function getEntryRowValues(entry, lastStrandRef) {
     const isOpeningRev =
       Number(entry.week_number) === 1 && Number(entry.lesson_number) === 1;
+    const matchedSub =
+      typeof entry.sub_strand === "object"
+        ? entry.sub_strand
+        : subStrands.find((s) => String(s.id) === String(entry.sub_strand));
+
     const rawSubTitle = isOpeningRev
       ? "Revision of Previous Work"
-      : entry.sub_strand_title ||
-        (typeof entry.sub_strand === "object"
-          ? entry.sub_strand?.title
-          : entry.sub_strand) ||
-        "-";
+      : entry.sub_strand_title || matchedSub?.title || entry.sub_strand || "-";
     const subTitle = stripCurriculumNumbering(rawSubTitle);
 
     const rawStrand = isOpeningRev
       ? "REVISION"
       : stripCurriculumNumbering(
-          entry.strand_title ||
-            (typeof entry.sub_strand === "object"
-              ? entry.sub_strand?.strand?.title
-              : "") ||
-            ""
+          entry.strand_title || matchedSub?.strand?.title || ""
         );
 
     let strandDisplay = "";
@@ -1606,23 +1650,33 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     }
 
     const outcomesText = formatSampleOutcomes(
-      entry.specific_learning_outcomes || "",
+      entry.specific_learning_outcomes || matchedSub?.learning_outcomes || "",
       subTitle,
       currentArea?.name || ""
     );
     const expText = formatSampleExperiences(
-      entry.learning_experiences || "",
+      entry.learning_experiences || matchedSub?.suggested_activities || "",
       subTitle
     );
     const kiqText = isOpeningRev
       ? "Which previous concepts and skills do we need to review to get ready for this term?"
-      : formatSampleKeyInquiry(entry.key_inquiry_questions || "", subTitle);
+      : formatSampleKeyInquiry(
+          entry.key_inquiry_questions || matchedSub?.key_inquiry_questions || "",
+          subTitle
+        );
+    const resourceSource = {
+      ...entry,
+      suggested_resources:
+        entry.suggested_resources || matchedSub?.suggested_resources || "",
+    };
     const resList = formatSampleResources(
-      entry,
+      resourceSource,
       currentArea?.name || "",
       selectedGrade
     );
-    const assList = formatSampleAssessment(entry.assessment_method);
+    const assList = formatSampleAssessment(
+      entry.assessment_method || matchedSub?.assessment_methods || ""
+    );
 
     return {
       isOpeningRev,
@@ -1634,6 +1688,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       kiqText,
       resList,
       assList,
+      nonFormalActivities:
+        entry.non_formal_activities || matchedSub?.non_formal_activities || "",
     };
   }
 
@@ -1645,20 +1701,25 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         : entry.sub_strand) ||
       "";
     const subTitle = stripCurriculumNumbering(rawSubTitle);
+    const matchedSub =
+      typeof entry.sub_strand === "object"
+        ? entry.sub_strand
+        : subStrands.find((s) => String(s.id) === String(entry.sub_strand));
+
     setEditingEntryId(entry.id);
     setEntryDraft({
       specific_learning_outcomes: formatSampleOutcomes(
-        entry.specific_learning_outcomes || "",
+        entry.specific_learning_outcomes || matchedSub?.learning_outcomes || "",
         subTitle,
         currentArea?.name || ""
       ),
       learning_experiences: formatSampleExperiences(
-        entry.learning_experiences || "",
+        entry.learning_experiences || matchedSub?.suggested_activities || "",
         subTitle
       ),
-      assessment_method: formatSampleAssessment(entry.assessment_method).join(
-        "\n"
-      ),
+      assessment_method: formatSampleAssessment(
+        entry.assessment_method || matchedSub?.assessment_methods || ""
+      ).join("\n"),
       reflection: entry.reflection || "",
     });
   }
@@ -1946,6 +2007,10 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     let extendedVal = String(plan.extended_activity || "").trim();
     const reflectionVal = String(plan.reflection || "").trim();
 
+    if (!extendedVal && chosenSub?.non_formal_activities) {
+      extendedVal = `Non-formal activity: ${chosenSub.non_formal_activities}`;
+    }
+
     if (!conclusionVal && !extendedVal && plan.conclusion_and_reflection) {
       const legacy = String(plan.conclusion_and_reflection);
       const extMatch = legacy.match(/extended\s*activity\s*:\s*([\s\S]*?)$/i);
@@ -1999,6 +2064,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       resources:
         plan.learning_resources ||
         plan.resources_and_notes ||
+        chosenSub?.suggested_resources ||
         `Charts, realia/models, approved ${selectedGrade} ${currentArea?.name || ""} Learner's Book, laptop/projector displaying visuals on ${subStrandVal}.`.trim(),
       introduction: plan.introduction || "",
       step1: steps.step1,
@@ -2047,7 +2113,6 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
           </tr>
         </tbody>
       </table>
-
       <div class="lp-sec-title">Strand:</div>
       <div class="lp-sec-body">${escapeHtml(m.strand)}</div>
 
@@ -3583,6 +3648,47 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                 />
               </label>
             </div>
+
+            {activeSubStrandObj &&
+              (activeSubStrandObj.assessment_methods ||
+                activeSubStrandObj.suggested_resources ||
+                activeSubStrandObj.non_formal_activities) && (
+                <div
+                  style={{
+                    padding: 12,
+                    borderRadius: 10,
+                    background: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    fontSize: 12,
+                    color: "#334155",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 4,
+                  }}
+                >
+                  <strong style={{ color: "#1e1b4b" }}>
+                    KICD Sub-Strand Reference ({activeSubStrandObj.clean_title})
+                  </strong>
+                  {activeSubStrandObj.assessment_methods && (
+                    <div>
+                      <strong>Assessment Methods:</strong>{" "}
+                      {activeSubStrandObj.assessment_methods}
+                    </div>
+                  )}
+                  {activeSubStrandObj.suggested_resources && (
+                    <div>
+                      <strong>Suggested Resources:</strong>{" "}
+                      {activeSubStrandObj.suggested_resources}
+                    </div>
+                  )}
+                  {activeSubStrandObj.non_formal_activities && (
+                    <div>
+                      <strong>Non-Formal Activities:</strong>{" "}
+                      {activeSubStrandObj.non_formal_activities}
+                    </div>
+                  )}
+                </div>
+              )}
 
             <label style={styles.field}>
               <span>Lesson Learning Outcomes</span>
