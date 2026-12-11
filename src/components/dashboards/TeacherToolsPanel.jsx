@@ -79,6 +79,26 @@ function normalizeGradeLabel(value = "") {
   return raw;
 }
 
+function extractGradeNumber(gradeLabel = "") {
+  const norm = normalizeGradeLabel(gradeLabel);
+  const m = norm.match(/^Grade\s*([1-9])$/i);
+  return m ? m[1] : norm;
+}
+
+function formatTermWord(termCode = "") {
+  const map = { T1: "One", T2: "Two", T3: "Three" };
+  const clean = String(termCode || "").trim();
+  return map[clean.toUpperCase()] || clean || "One";
+}
+
+function formatDisplayDate(isoDate = "") {
+  const raw = String(isoDate || "").trim();
+  if (!raw) return "";
+  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+  return raw;
+}
+
 function getCbcLevelForGrade(gradeLabel = "") {
   const g = normalizeGradeLabel(gradeLabel);
   if (g === "PP1" || g === "PP2") return "Pre-Primary";
@@ -174,13 +194,13 @@ function normalizeSchemeEntriesPostBreak(rawEntries = [], currentTerm = "T1") {
 }
 
 function formatSampleOutcomes(raw, subStrandTitle, areaName) {
-  const header = "By the end of the lesson, the learner should be able to:";
+  const header = "By the end of the sub strand, the learner should be able to:";
   const topic =
     stripCurriculumNumbering(subStrandTitle)
       .replace(/\s*\((?:PP[12]|Grade\s*[1-9])\)\s*$/i, "")
       .trim() ||
     stripCurriculumNumbering(areaName) ||
-    "the sub-strand";
+    "the sub strand";
 
   const lines = String(raw || "")
     .split(/\r?\n/)
@@ -193,7 +213,7 @@ function formatSampleOutcomes(raw, subStrandTitle, areaName) {
 
   const parsedItems = lines
     .map((line) => {
-      const match = line.match(/^(?:[a-z]|[1-9])\)\s*(.+)$/i);
+      const match = line.match(/^(?:[a-z]|[1-9])[.)]\s*(.+)$/i);
       return (match ? match[1] : line).trim().replace(/[,;.]+$/, "");
     })
     .filter(Boolean)
@@ -219,16 +239,73 @@ function formatSampleOutcomes(raw, subStrandTitle, areaName) {
   return `${header}\n${formatted.join("\n")}`;
 }
 
+function formatNumberedLessonPlanOutcomes(raw, topic) {
+  const cleanTopic = stripCurriculumNumbering(topic) || "the sub strand";
+  const lines = String(raw || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line &&
+        !/^by the end of (?:the\s+)?(?:lesson|sub[\s-]*strand)\b/i.test(line)
+    );
+
+  const parsed = lines
+    .map((line) => {
+      const m = line.match(/^(?:[a-z]|[1-9])[.)]\s*(.+)$/i);
+      const item = (m ? m[1] : line).trim().replace(/[,;.]+$/, "");
+      if (!item) return "";
+      return item.charAt(0).toUpperCase() + item.slice(1) + ".";
+    })
+    .filter(Boolean)
+    .slice(0, 3);
+
+  const defaults = [
+    `Identify and explain key concepts of ${cleanTopic}.`,
+    `Demonstrate and classify skills related to ${cleanTopic}.`,
+    `Appreciate the application of ${cleanTopic} in daily life.`,
+  ];
+
+  const items = [...parsed];
+  while (items.length < 3) {
+    items.push(defaults[items.length]);
+  }
+
+  return items.slice(0, 3).map((txt, idx) => `${idx + 1}. ${txt}`).join("\n");
+}
+
+function parseDevelopmentSteps(lessonDev = "", s1 = "", s2 = "", s3 = "") {
+  let step1 = String(s1 || "").trim();
+  let step2 = String(s2 || "").trim();
+  let step3 = String(s3 || "").trim();
+  const text = String(lessonDev || "").trim();
+
+  if (!step1 && !step2 && !step3 && text) {
+    const m1 = text.match(/step\s*1\s*:\s*([\s\S]*?)(?=\n\s*step\s*2\s*:|$)/i);
+    const m2 = text.match(/step\s*2\s*:\s*([\s\S]*?)(?=\n\s*step\s*3\s*:|$)/i);
+    const m3 = text.match(/step\s*3\s*:\s*([\s\S]*?)$/i);
+    if (m1 || m2 || m3) {
+      step1 = (m1?.[1] || "").trim();
+      step2 = (m2?.[1] || "").trim();
+      step3 = (m3?.[1] || "").trim();
+    } else {
+      step1 = text;
+    }
+  }
+
+  return { step1, step2, step3 };
+}
+
 function formatSampleKeyInquiry(raw, subStrandTitle) {
   const text = String(raw || "").trim();
   if (text) return text;
-  const topic = stripCurriculumNumbering(subStrandTitle) || "this sub-strand";
+  const topic = stripCurriculumNumbering(subStrandTitle) || "this sub strand";
   return `How is ${topic} applied in day-to-day life?`;
 }
 
 function formatSampleExperiences(raw, subStrandTitle) {
   const text = String(raw || "").trim();
-  const topic = stripCurriculumNumbering(subStrandTitle) || "the sub-strand";
+  const topic = stripCurriculumNumbering(subStrandTitle) || "the sub strand";
   if (!text) {
     return `The learner is guided to:\n• use print or digital media to search for information on ${topic},\n• discuss and practise key activities related to ${topic}.`;
   }
@@ -375,42 +452,60 @@ async function apiRequest(url, options = {}) {
   return data;
 }
 
-function buildLocalLessonDraft(subStrand, areaName, className, schoolName) {
-  if (!subStrand) {
-    return {
-      learning_objectives: formatSampleOutcomes(
-        "",
-        areaName || "the learning area",
-        className || "the class"
-      ),
-      introduction: "Recap prior lesson and pose the key inquiry question.",
-      lesson_development:
-        "The learner is guided to:\n• participate in structured class/group activities,\n• practise key skills with teacher guidance.",
-      conclusion_and_reflection:
-        "Summarize key takeaways and check learner progress.",
-      resources_and_notes:
-        schoolName || "KICD Rationalized Curriculum Design & Reference Materials",
-    };
-  }
+function buildLocalLessonDraft(
+  subStrand,
+  areaName,
+  className,
+  schoolName,
+  gradeLabel = "",
+  rollBoys = 0,
+  rollGirls = 0
+) {
+  const cleanArea = stripCurriculumNumbering(areaName) || "Learning Area";
+  const cleanStrand =
+    stripCurriculumNumbering(subStrand?.strand_title) || cleanArea;
+  const topic =
+    stripCurriculumNumbering(subStrand?.title) || cleanArea;
+
+  const kiq =
+    String(subStrand?.key_inquiry_questions || "").trim() ||
+    `How do the properties and applications of ${topic} relate to everyday life?`;
+
+  const resources =
+    String(subStrand?.resources_and_notes || "").trim() ||
+    `Charts, realia/models, approved ${gradeLabel || ""} ${cleanArea} Learner's Book, laptop/projector displaying visuals on ${topic}.`.trim();
+
+  const intro = `The learner responds to the following question;\nWhat is the meaning of the term ${topic.toLowerCase()}?`;
+
+  const step1 = `Learners observe a simulation, chart, or visual presentation displayed by the teacher on ${topic}. This infuses digital literacy.`;
+  const step2 = `In pairs, learners carry out guided practical or classification activities on ${topic}. Learners are able to communicate and collaborate.`;
+  const step3 = `In pairs, learners make conclusions from the observations made in the activity on ${topic} and share their findings with the class.`;
+  const dev = `Step 1:\n${step1}\n\nStep 2:\n${step2}\n\nStep 3:\n${step3}`;
+
+  const conclusion = `Learners are guided in giving more examples of ${topic}.`;
+  const extendedActivity = `Learners to classify examples of ${topic} at home with the help of the guardian.`;
 
   return {
-    learning_objectives: formatSampleOutcomes(
-      subStrand.learning_outcomes,
-      subStrand.title,
-      areaName
+    strand_title: cleanStrand,
+    sub_strand_title: topic,
+    learning_objectives: formatNumberedLessonPlanOutcomes(
+      subStrand?.learning_outcomes || "",
+      topic
     ),
-    introduction: formatSampleKeyInquiry(
-      subStrand.key_inquiry_questions,
-      subStrand.title
-    ),
-    lesson_development: formatSampleExperiences(
-      subStrand.suggested_activities,
-      subStrand.title
-    ),
-    conclusion_and_reflection: `Review key points on ${stripCurriculumNumbering(subStrand.title)} and record learner reflections.`,
-    resources_and_notes: schoolName
-      ? `${schoolName} - ${stripCurriculumNumbering(subStrand.strand_title || areaName)}`
-      : stripCurriculumNumbering(subStrand.strand_title || areaName) || "",
+    key_inquiry_question: kiq,
+    learning_resources: resources,
+    introduction: intro,
+    step_1: step1,
+    step_2: step2,
+    step_3: step3,
+    lesson_development: dev,
+    conclusion,
+    extended_activity: extendedActivity,
+    reflection: "",
+    roll_boys: Number(rollBoys) || 0,
+    roll_girls: Number(rollGirls) || 0,
+    conclusion_and_reflection: `Conclusion:\n${conclusion}\n\nExtended Activity:\n${extendedActivity}`,
+    resources_and_notes: resources,
   };
 }
 
@@ -457,8 +552,8 @@ function openPrintableDocument(title, subtitleHtml, metaTableHtml, bodyHtml) {
       body {
         font-family: Arial, Helvetica, sans-serif;
         color: #000000;
-        margin: 20px;
-        line-height: 1.35;
+        margin: 22px;
+        line-height: 1.38;
       }
       .doc-title {
         text-align: center;
@@ -504,18 +599,37 @@ function openPrintableDocument(title, subtitleHtml, metaTableHtml, bodyHtml) {
       }
       .plan-card {
         border: 1px solid #000000;
-        padding: 12px;
-        margin-bottom: 12px;
+        padding: 14px;
+        margin-bottom: 14px;
         page-break-inside: avoid;
       }
       .plan-card h2 {
-        margin: 0 0 6px;
-        font-size: 14px;
+        margin: 0 0 8px;
+        font-size: 15px;
+        text-align: center;
+        text-transform: uppercase;
       }
-      .plan-field {
-        margin-bottom: 5px;
+      .lp-grid {
+        width: 100%;
+        border-collapse: collapse;
+        margin-bottom: 10px;
+        font-size: 11.5px;
+      }
+      .lp-grid td {
+        border: 1px solid #000000;
+        padding: 5px 7px;
+        vertical-align: top;
+      }
+      .lp-sec-title {
+        font-weight: 700;
         font-size: 12px;
+        margin-top: 8px;
+        margin-bottom: 2px;
+      }
+      .lp-sec-body {
+        font-size: 11.5px;
         white-space: pre-line;
+        margin-bottom: 4px;
       }
       @media print {
         body {
@@ -526,7 +640,7 @@ function openPrintableDocument(title, subtitleHtml, metaTableHtml, bodyHtml) {
   </head>
   <body>
     <div class="doc-title">${escapeHtml(title)}</div>
-    <div class="doc-meta">${subtitleHtml}</div>
+    ${subtitleHtml ? `<div class="doc-meta">${subtitleHtml}</div>` : ""}
     ${metaTableHtml || ""}
     ${bodyHtml}
     <script>
@@ -738,6 +852,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   const [teacherGender, setTeacherGender] = useState("");
   const [planTitle, setPlanTitle] = useState("");
   const [exportingDocx, setExportingDocx] = useState(false);
+  const [exportingLessonId, setExportingLessonId] = useState(null);
 
   const [areas, setAreas] = useState([]);
   const [calendarEvents, setCalendarEvents] = useState([]);
@@ -772,11 +887,24 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   const [lessonPlans, setLessonPlans] = useState([]);
   const [lessonForm, setLessonForm] = useState(() => ({
     sub_strand_id: "",
+    strand_title: "",
+    sub_strand_title: "",
     lesson_date: todayStr,
-    duration_minutes: 35,
+    time_slot: "12.00 - 12.40 pm",
+    duration_minutes: 40,
+    roll_boys: 0,
+    roll_girls: 0,
     learning_objectives: "",
+    key_inquiry_question: "",
+    learning_resources: "",
     introduction: "",
+    step_1: "",
+    step_2: "",
+    step_3: "",
     lesson_development: "",
+    conclusion: "",
+    extended_activity: "",
+    reflection: "",
     conclusion_and_reflection: "",
     resources_and_notes: "",
   }));
@@ -1115,14 +1243,21 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   function applySubStrandDefaults(subStrandId) {
     const found = subStrands.find((s) => String(s.id) === String(subStrandId));
     if (!found) {
-      setLessonForm((prev) => ({ ...prev, sub_strand_id: subStrandId }));
+      setLessonForm((prev) => ({
+        ...prev,
+        sub_strand_id: subStrandId,
+        sub_strand_title: "",
+      }));
       return;
     }
     const drafted = buildLocalLessonDraft(
       found,
       currentArea?.name,
       currentClass?.name,
-      schoolName
+      schoolName,
+      selectedGrade,
+      lessonForm.roll_boys,
+      lessonForm.roll_girls
     );
     setLessonForm((prev) => ({
       ...prev,
@@ -1137,7 +1272,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         prev.remarks ||
         (found.learning_outcomes
           ? `Outcome focus: ${formatSampleOutcomes(found.learning_outcomes, found.clean_title, currentArea?.name)}`
-          : "Completed per KICD rationalized sub-strand plan."),
+          : "Completed per KICD rationalized sub strand plan."),
     }));
   }
 
@@ -1157,26 +1292,61 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
           area_name: currentArea?.name || "",
           grade_label: selectedGrade,
           sub_strand: chosenSub ? Number(chosenSub.id) : null,
-          duration_minutes: Number(lessonForm.duration_minutes) || 35,
+          duration_minutes: Number(lessonForm.duration_minutes) || 40,
           school_name: schoolName,
+          lesson_date: lessonForm.lesson_date,
+          time_slot: lessonForm.time_slot,
+          academic_year: Number(academicYear),
+          term,
+          teacher_name: teacherName,
+          tsc_number: tscNumber,
+          roll_boys: Number(lessonForm.roll_boys) || 0,
+          roll_girls: Number(lessonForm.roll_girls) || 0,
         }),
       });
       if (res?.draft) {
+        const d = res.draft;
+        const steps = parseDevelopmentSteps(
+          d.lesson_development,
+          d.step_1,
+          d.step_2,
+          d.step_3
+        );
+        const topicLabel =
+          d.sub_strand || chosenSub?.clean_title || currentArea?.name || "";
+        const formattedOutcomes = formatNumberedLessonPlanOutcomes(
+          d.learning_objectives || "",
+          topicLabel
+        );
+        const combinedDev = `Step 1:\n${steps.step1}\n\nStep 2:\n${steps.step2}\n\nStep 3:\n${steps.step3}`;
+
         setLessonForm((prev) => ({
           ...prev,
           sub_strand_id: chosenSub ? String(chosenSub.id) : prev.sub_strand_id,
-          ...res.draft,
-          learning_objectives: formatSampleOutcomes(
-            res.draft.learning_objectives || "",
-            chosenSub?.clean_title || currentArea?.name || "",
-            currentArea?.name || ""
-          ),
+          strand_title: d.strand || prev.strand_title || chosenSub?.strand_title || "",
+          sub_strand_title: topicLabel,
+          learning_objectives: formattedOutcomes,
+          key_inquiry_question:
+            d.key_inquiry_question || prev.key_inquiry_question,
+          learning_resources: d.learning_resources || prev.learning_resources,
+          introduction: d.introduction || prev.introduction,
+          step_1: steps.step1,
+          step_2: steps.step2,
+          step_3: steps.step3,
+          lesson_development: combinedDev,
+          conclusion: d.conclusion || prev.conclusion,
+          extended_activity: d.extended_activity || prev.extended_activity,
+          reflection: d.reflection ?? prev.reflection ?? "",
+          conclusion_and_reflection:
+            d.conclusion_and_reflection ||
+            `Conclusion:\n${d.conclusion || prev.conclusion}\n\nExtended Activity:\n${d.extended_activity || prev.extended_activity}`,
+          resources_and_notes: d.learning_resources || prev.resources_and_notes,
         }));
         showNotice(
           "success",
           res.ai_assisted
-            ? "AI drafted lesson activities from KICD rationalized outcomes."
-            : "Populated structured KICD CBC lesson draft."
+            ? "AI drafted CBC lesson plan with stepped development and learning outcomes."
+            : "Populated structured KICD CBC lesson plan draft."
         );
       }
     } catch {
@@ -1184,14 +1354,17 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         chosenSub,
         currentArea?.name,
         currentClass?.name,
-        schoolName
+        schoolName,
+        selectedGrade,
+        lessonForm.roll_boys,
+        lessonForm.roll_girls
       );
       setLessonForm((prev) => ({
         ...prev,
         sub_strand_id: chosenSub ? String(chosenSub.id) : prev.sub_strand_id,
         ...drafted,
       }));
-      showNotice("success", "Populated lesson plan from CBC sub-strand data.");
+      showNotice("success", "Populated lesson plan from CBC sub strand data.");
     } finally {
       setDraftingAi(false);
     }
@@ -1275,13 +1448,33 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         );
         if (!active) return;
         const roster = Array.isArray(data?.roster) ? data.roster : [];
-        setStudents(
-          roster.map((r) => ({
-            id: r.student_id,
-            full_name: r.student_name,
-            admission_number: r.admission_number,
-          }))
-        );
+        const mappedStudents = roster.map((r) => ({
+          id: r.student_id,
+          full_name: r.student_name,
+          admission_number: r.admission_number,
+          gender: r.gender || "",
+        }));
+        setStudents(mappedStudents);
+
+        // Auto-populate roll counts if roster provides gender or total count and form is at 0
+        if (mappedStudents.length > 0) {
+          let bCount = 0;
+          let gCount = 0;
+          mappedStudents.forEach((st) => {
+            const gen = String(st.gender || "").trim().toLowerCase();
+            if (["m", "male", "boy", "boys"].includes(gen)) bCount += 1;
+            else if (["f", "female", "girl", "girls"].includes(gen)) gCount += 1;
+          });
+          setLessonForm((prev) => {
+            if (Number(prev.roll_boys) > 0 || Number(prev.roll_girls) > 0) {
+              return prev;
+            }
+            if (bCount === 0 && gCount === 0) {
+              return { ...prev, roll_boys: mappedStudents.length, roll_girls: 0 };
+            }
+            return { ...prev, roll_boys: bCount, roll_girls: gCount };
+          });
+        }
 
         const nextDrafts = {};
         roster.forEach((r) => {
@@ -1725,6 +1918,241 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     }
   }
 
+  function buildNormalizedLessonPlanModel(plan) {
+    const chosenSub = subStrands.find(
+      (s) => String(s.id) === String(plan.sub_strand)
+    );
+    const strandVal =
+      plan.strand_title ||
+      plan.strand_display ||
+      chosenSub?.strand_title ||
+      currentArea?.name ||
+      "";
+    const subStrandVal =
+      plan.sub_strand_title ||
+      plan.sub_strand_display ||
+      chosenSub?.clean_title ||
+      currentArea?.name ||
+      "";
+
+    const steps = parseDevelopmentSteps(
+      plan.lesson_development,
+      plan.step_1,
+      plan.step_2,
+      plan.step_3
+    );
+
+    let conclusionVal = String(plan.conclusion || "").trim();
+    let extendedVal = String(plan.extended_activity || "").trim();
+    const reflectionVal = String(plan.reflection || "").trim();
+
+    if (!conclusionVal && !extendedVal && plan.conclusion_and_reflection) {
+      const legacy = String(plan.conclusion_and_reflection);
+      const extMatch = legacy.match(/extended\s*activity\s*:\s*([\s\S]*?)$/i);
+      const concMatch = legacy.match(
+        /conclusion\s*:\s*([\s\S]*?)(?=\n\s*extended\s*activity\s*:|$)/i
+      );
+      if (concMatch || extMatch) {
+        conclusionVal = (concMatch?.[1] || "").trim();
+        extendedVal = (extMatch?.[1] || "").trim();
+      } else {
+        conclusionVal = legacy.trim();
+      }
+    }
+
+    const boys = Number(plan.roll_boys ?? lessonForm.roll_boys ?? 0) || 0;
+    const girls = Number(plan.roll_girls ?? lessonForm.roll_girls ?? 0) || 0;
+    const total = Number(plan.roll_total ?? boys + girls) || boys + girls;
+
+    return {
+      school:
+        plan.school_name ||
+        schoolName.trim() ||
+        "........................................",
+      date: formatDisplayDate(plan.lesson_date || todayStr),
+      learningArea:
+        plan.area_name || currentArea?.name || "Learning Area",
+      time:
+        plan.time_slot ||
+        lessonForm.time_slot ||
+        `${plan.duration_minutes || 40} mins`,
+      year: String(plan.academic_year || academicYear),
+      grade: extractGradeNumber(plan.grade_label || selectedGrade),
+      term: formatTermWord(plan.term || term),
+      teacherName:
+        plan.teacher_name ||
+        teacherName.trim() ||
+        "........................................",
+      tscNo:
+        plan.tsc_number || tscNumber.trim() || "....................",
+      boys,
+      girls,
+      total,
+      strand: strandVal,
+      subStrand: subStrandVal,
+      outcomes: formatNumberedLessonPlanOutcomes(
+        plan.learning_objectives || "",
+        subStrandVal
+      ),
+      kiq:
+        plan.key_inquiry_question ||
+        chosenSub?.key_inquiry_questions ||
+        `How do the properties and applications of ${subStrandVal} relate to everyday life?`,
+      resources:
+        plan.learning_resources ||
+        plan.resources_and_notes ||
+        `Charts, realia/models, approved ${selectedGrade} ${currentArea?.name || ""} Learner's Book, laptop/projector displaying visuals on ${subStrandVal}.`.trim(),
+      introduction: plan.introduction || "",
+      step1: steps.step1,
+      step2: steps.step2,
+      step3: steps.step3,
+      conclusion: conclusionVal,
+      extendedActivity: extendedVal,
+      reflection: reflectionVal,
+    };
+  }
+
+  function renderSingleLessonPlanHtml(plan) {
+    const m = buildNormalizedLessonPlanModel(plan);
+    return `<div class="plan-card">
+      <h2>LESSON PLAN</h2>
+      <table class="lp-grid">
+        <tbody>
+          <tr><td colspan="4" style="background:#f1f5f9;font-weight:700;">Administrative Details</td></tr>
+          <tr>
+            <td colspan="2"><strong>School:</strong> ${escapeHtml(m.school)}</td>
+            <td colspan="2"><strong>Date:</strong> ${escapeHtml(m.date)}</td>
+          </tr>
+          <tr>
+            <td colspan="2"><strong>Learning Area:</strong> ${escapeHtml(m.learningArea)}</td>
+            <td colspan="2"><strong>Time:</strong> ${escapeHtml(m.time)}</td>
+          </tr>
+          <tr>
+            <td colspan="2"><strong>Year:</strong> ${escapeHtml(m.year)}</td>
+            <td colspan="2"><strong>Grade:</strong> ${escapeHtml(m.grade)}</td>
+          </tr>
+          <tr>
+            <td colspan="4"><strong>Term:</strong> ${escapeHtml(m.term)}</td>
+          </tr>
+          <tr>
+            <td colspan="2">
+              <strong>Teacher's Details:</strong><br/>
+              <strong>Name:</strong> ${escapeHtml(m.teacherName)}<br/>
+              <strong>TSC No:</strong> ${escapeHtml(m.tscNo)}
+            </td>
+            <td colspan="2">
+              <strong>Roll:</strong><br/>
+              <strong>Boys:</strong> ${escapeHtml(m.boys)}<br/>
+              <strong>Girls:</strong> ${escapeHtml(m.girls)}<br/>
+              <strong>Total:</strong> ${escapeHtml(m.total)}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="lp-sec-title">Strand:</div>
+      <div class="lp-sec-body">${escapeHtml(m.strand)}</div>
+
+      <div class="lp-sec-title">Sub- strand:</div>
+      <div class="lp-sec-body">${escapeHtml(m.subStrand)}</div>
+
+      <div class="lp-sec-title">Lesson learning outcomes:</div>
+      <div class="lp-sec-body">${escapeHtml(m.outcomes)}</div>
+
+      <div class="lp-sec-title">Key Inquiry Question:</div>
+      <div class="lp-sec-body">${escapeHtml(m.kiq)}</div>
+
+      <div class="lp-sec-title">Learning Resources:</div>
+      <div class="lp-sec-body">${escapeHtml(m.resources)}</div>
+
+      <div class="lp-sec-title">Introduction</div>
+      <div class="lp-sec-body">${escapeHtml(m.introduction)}</div>
+
+      <div class="lp-sec-title">Lesson Development:</div>
+      <div class="lp-sec-body"><strong>Step1:</strong>\n${escapeHtml(m.step1)}\n\n<strong>Step 2:</strong>\n${escapeHtml(m.step2)}\n\n<strong>Step 3:</strong>\n${escapeHtml(m.step3)}</div>
+
+      <div class="lp-sec-title">Conclusion</div>
+      <div class="lp-sec-body">${escapeHtml(m.conclusion)}</div>
+
+      <div class="lp-sec-title">Extended Activity</div>
+      <div class="lp-sec-body">${escapeHtml(m.extendedActivity)}</div>
+
+      <div class="lp-sec-title">Reflection</div>
+      <div class="lp-sec-body">${escapeHtml(m.reflection)}</div>
+    </div>`;
+  }
+
+  async function handleExportLessonPlanDocx(plan) {
+    if (!plan?.id) {
+      showNotice("error", "Lesson plan must be saved before exporting .docx.");
+      return;
+    }
+    setExportingLessonId(plan.id);
+    try {
+      const params = new URLSearchParams();
+      if (schoolName.trim()) params.set("school_name", schoolName.trim());
+      if (teacherName.trim()) params.set("teacher_name", teacherName.trim());
+      if (tscNumber.trim()) params.set("tsc_number", tscNumber.trim());
+      if (lessonForm.time_slot.trim()) {
+        params.set("time_slot", lessonForm.time_slot.trim());
+      }
+      const query = params.toString() ? `?${params.toString()}` : "";
+
+      const res = await fetch(
+        `${apiBase}/tools/lesson-plans/${plan.id}/export-docx/${query}`,
+        {
+          method: "GET",
+          headers: { ...getAuthHeaders(false) },
+        }
+      );
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(
+          errData.detail || `Lesson plan .docx export failed (${res.status})`
+        );
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const m = buildNormalizedLessonPlanModel(plan);
+      const slug = `lesson-plan-${m.subStrand || m.learningArea}-${plan.lesson_date || ""}`
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+      link.href = url;
+      link.setAttribute("download", `${slug || "lesson-plan"}.docx`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      showNotice("success", "Exported Lesson Plan as a Word document (.docx).");
+    } catch (err) {
+      showNotice("error", `Lesson plan export error: ${err.message}`);
+    } finally {
+      setExportingLessonId(null);
+    }
+  }
+
+  function handlePrintSingleLessonPlan(plan) {
+    try {
+      const m = buildNormalizedLessonPlanModel(plan);
+      openPrintableDocument(
+        "LESSON PLAN",
+        "",
+        "",
+        renderSingleLessonPlanHtml(plan)
+      );
+      showNotice(
+        "success",
+        `Opened print view for ${m.subStrand || "Lesson Plan"}.`
+      );
+    } catch (err) {
+      showNotice("error", err.message);
+    }
+  }
+
   async function handleCreateLessonPlan(e) {
     e.preventDefault();
     if (!selectedClassroomId) {
@@ -1740,31 +2168,88 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         chosenSub,
         currentArea?.name,
         currentClass?.name,
-        schoolName
+        schoolName,
+        selectedGrade,
+        lessonForm.roll_boys,
+        lessonForm.roll_girls
       );
-      const cleanOutcomes = formatSampleOutcomes(
+
+      const topicLabel =
+        lessonForm.sub_strand_title ||
+        chosenSub?.clean_title ||
+        currentArea?.name ||
+        "";
+      const strandLabel =
+        lessonForm.strand_title ||
+        chosenSub?.strand_title ||
+        currentArea?.name ||
+        "";
+
+      const cleanOutcomes = formatNumberedLessonPlanOutcomes(
         lessonForm.learning_objectives || fallbackDraft.learning_objectives,
-        chosenSub?.clean_title || currentArea?.name || "",
-        currentArea?.name || ""
+        topicLabel
       );
+
+      const steps = parseDevelopmentSteps(
+        lessonForm.lesson_development,
+        lessonForm.step_1,
+        lessonForm.step_2,
+        lessonForm.step_3
+      );
+      const step1Val = steps.step1 || fallbackDraft.step_1;
+      const step2Val = steps.step2 || fallbackDraft.step_2;
+      const step3Val = steps.step3 || fallbackDraft.step_3;
+      const combinedDev =
+        lessonForm.lesson_development ||
+        `Step 1:\n${step1Val}\n\nStep 2:\n${step2Val}\n\nStep 3:\n${step3Val}`;
+
+      const conclusionVal = lessonForm.conclusion || fallbackDraft.conclusion;
+      const extendedVal =
+        lessonForm.extended_activity || fallbackDraft.extended_activity;
+      const reflectionVal = lessonForm.reflection || "";
+      const combinedCR =
+        lessonForm.conclusion_and_reflection ||
+        `Conclusion:\n${conclusionVal}\n\nExtended Activity:\n${extendedVal}`;
+
       const created = await apiRequest(`${apiBase}/tools/lesson-plans/`, {
         method: "POST",
         body: JSON.stringify({
           classroom: Number(selectedClassroomId),
+          area: selectedAreaId ? Number(selectedAreaId) : null,
           sub_strand: lessonForm.sub_strand_id
             ? Number(lessonForm.sub_strand_id)
             : null,
+          school_name: schoolName.trim(),
           lesson_date: lessonForm.lesson_date,
-          duration_minutes: Number(lessonForm.duration_minutes) || 35,
+          time_slot: lessonForm.time_slot.trim(),
+          duration_minutes: Number(lessonForm.duration_minutes) || 40,
+          academic_year: Number(academicYear),
+          grade_label: selectedGrade,
+          term,
+          teacher_name: teacherName.trim(),
+          tsc_number: tscNumber.trim(),
+          roll_boys: Number(lessonForm.roll_boys) || 0,
+          roll_girls: Number(lessonForm.roll_girls) || 0,
+          strand_title: strandLabel,
+          sub_strand_title: topicLabel,
           learning_objectives: cleanOutcomes,
+          key_inquiry_question:
+            lessonForm.key_inquiry_question || fallbackDraft.key_inquiry_question,
+          learning_resources:
+            lessonForm.learning_resources || fallbackDraft.learning_resources,
           introduction: lessonForm.introduction || fallbackDraft.introduction,
-          lesson_development:
-            lessonForm.lesson_development || fallbackDraft.lesson_development,
-          conclusion_and_reflection:
-            lessonForm.conclusion_and_reflection ||
-            fallbackDraft.conclusion_and_reflection,
+          step_1: step1Val,
+          step_2: step2Val,
+          step_3: step3Val,
+          lesson_development: combinedDev,
+          conclusion: conclusionVal,
+          extended_activity: extendedVal,
+          reflection: reflectionVal,
+          conclusion_and_reflection: combinedCR,
           resources_and_notes:
-            lessonForm.resources_and_notes || fallbackDraft.resources_and_notes,
+            lessonForm.learning_resources ||
+            lessonForm.resources_and_notes ||
+            fallbackDraft.learning_resources,
         }),
       });
       setLessonPlans((prev) => [created, ...prev]);
@@ -1795,23 +2280,60 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     }
     const rows = [
       [
-        "Lesson Date",
-        "Duration (mins)",
-        "Learning Objectives",
+        "School",
+        "Date",
+        "Learning Area",
+        "Time",
+        "Year",
+        "Grade",
+        "Term",
+        "Teacher Name",
+        "TSC No",
+        "Boys",
+        "Girls",
+        "Total Roll",
+        "Strand",
+        "Sub-strand",
+        "Lesson Learning Outcomes",
+        "Key Inquiry Question",
+        "Learning Resources",
         "Introduction",
-        "Lesson Development",
-        "Conclusion & Reflection",
-        "Resources & Notes",
+        "Step 1",
+        "Step 2",
+        "Step 3",
+        "Conclusion",
+        "Extended Activity",
+        "Reflection",
       ],
-      ...lessonPlans.map((plan) => [
-        plan.lesson_date || "",
-        plan.duration_minutes ?? "",
-        plan.learning_objectives || "",
-        plan.introduction || "",
-        plan.lesson_development || "",
-        plan.conclusion_and_reflection || "",
-        plan.resources_and_notes || "",
-      ]),
+      ...lessonPlans.map((plan) => {
+        const m = buildNormalizedLessonPlanModel(plan);
+        return [
+          m.school,
+          m.date,
+          m.learningArea,
+          m.time,
+          m.year,
+          m.grade,
+          m.term,
+          m.teacherName,
+          m.tscNo,
+          m.boys,
+          m.girls,
+          m.total,
+          m.strand,
+          m.subStrand,
+          m.outcomes,
+          m.kiq,
+          m.resources,
+          m.introduction,
+          m.step1,
+          m.step2,
+          m.step3,
+          m.conclusion,
+          m.extendedActivity,
+          m.reflection,
+        ];
+      }),
     ];
     downloadCsvFile(
       `lesson-plans-${selectedGrade || "cbc"}-${term}-${academicYear}.csv`.toLowerCase(),
@@ -1825,30 +2347,11 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       showNotice("error", "No saved lesson plans to print.");
       return;
     }
-    const title =
-      planTitle.trim() ||
-      `Lesson Plans — ${currentClass?.name || ""} ${currentArea?.name || ""}`.trim();
-    const subtitleHtml = `
-      <span>SCHOOL: ${escapeHtml(schoolName.trim() || ".................................")}</span>
-      <span>TERM: ${escapeHtml(term)} ${escapeHtml(academicYear)}</span>
-      <span>TEACHERS NAME: ${escapeHtml(teacherName.trim() || ".................................")}</span>
-    `;
-
-    const cardsHtml = lessonPlans
-      .map(
-        (plan) => `<div class="plan-card">
-          <h2>${escapeHtml(plan.lesson_date || "")} (${escapeHtml(plan.duration_minutes || 35)} mins)</h2>
-          <div class="plan-field"><strong>Learning Objectives:</strong> ${escapeHtml(plan.learning_objectives || "-")}</div>
-          <div class="plan-field"><strong>Introduction:</strong> ${escapeHtml(plan.introduction || "-")}</div>
-          <div class="plan-field"><strong>Lesson Development:</strong> ${escapeHtml(plan.lesson_development || "-")}</div>
-          <div class="plan-field"><strong>Conclusion &amp; Reflection:</strong> ${escapeHtml(plan.conclusion_and_reflection || "-")}</div>
-          <div class="plan-field"><strong>Resources &amp; Notes:</strong> ${escapeHtml(plan.resources_and_notes || "-")}</div>
-        </div>`
-      )
-      .join("");
+    const title = planTitle.trim() || "LESSON PLAN";
+    const cardsHtml = lessonPlans.map(renderSingleLessonPlanHtml).join("");
 
     try {
-      openPrintableDocument(title, subtitleHtml, "", cardsHtml);
+      openPrintableDocument(title, "", "", cardsHtml);
     } catch (err) {
       showNotice("error", err.message);
     }
@@ -1869,7 +2372,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         stripCurriculumNumbering(rowForm.topic_or_work_done).trim() ||
         chosenSub?.clean_title ||
         currentArea?.name ||
-        "Sub-Strand Lesson";
+        "Sub Strand Lesson";
 
       const payload = {
         classroom: Number(selectedClassroomId),
@@ -2061,6 +2564,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     term === "T1" ? "I" : term === "T2" ? "II" : term === "T3" ? "III" : term;
 
   const lastRenderedStrandRef = { current: "" };
+  const rollTotalDraft =
+    (Number(lessonForm.roll_boys) || 0) + (Number(lessonForm.roll_girls) || 0);
 
   return (
     <div style={styles.page}>
@@ -2155,7 +2660,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             <input
               type="text"
               style={styles.control}
-              placeholder="e.g. Ngegu Junior School"
+              placeholder="e.g. Bidii Junior School"
               value={schoolName}
               onChange={(e) => setSchoolName(e.target.value)}
             />
@@ -2166,7 +2671,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             <input
               type="text"
               style={styles.control}
-              placeholder="e.g. M. Kamau"
+              placeholder="e.g. Zakayo Bedi"
               value={teacherName}
               onChange={(e) => setTeacherName(e.target.value)}
             />
@@ -2818,7 +3323,16 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                 gap: 10,
               }}
             >
-              <strong style={{ fontSize: 15 }}>CBC Lesson Plan Builder</strong>
+              <div>
+                <strong style={{ fontSize: 15 }}>CBC Lesson Plan Builder</strong>
+                <div style={{ fontSize: 12, color: "#64748b" }}>
+                  School: {schoolName.trim() || "—"} • Grade:{" "}
+                  {extractGradeNumber(selectedGrade)} • Term:{" "}
+                  {formatTermWord(term)} • Roll: {rollTotalDraft} (Boys:{" "}
+                  {Number(lessonForm.roll_boys) || 0}, Girls:{" "}
+                  {Number(lessonForm.roll_girls) || 0})
+                </div>
+              </div>
               <button
                 type="button"
                 style={styles.secondaryBtn}
@@ -2847,7 +3361,23 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
               </label>
 
               <label style={styles.field}>
-                <span>Lesson Date</span>
+                <span>Strand</span>
+                <input
+                  type="text"
+                  style={styles.control}
+                  placeholder="e.g. Mixtures, Elements and Compounds"
+                  value={lessonForm.strand_title}
+                  onChange={(e) =>
+                    setLessonForm((prev) => ({
+                      ...prev,
+                      strand_title: e.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <label style={styles.field}>
+                <span>Date</span>
                 <input
                   type="date"
                   style={styles.control}
@@ -2863,6 +3393,22 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
               </label>
 
               <label style={styles.field}>
+                <span>Time</span>
+                <input
+                  type="text"
+                  style={styles.control}
+                  placeholder="e.g. 12.00 - 12.40 pm"
+                  value={lessonForm.time_slot}
+                  onChange={(e) =>
+                    setLessonForm((prev) => ({
+                      ...prev,
+                      time_slot: e.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <label style={styles.field}>
                 <span>Duration (mins)</span>
                 <input
                   type="number"
@@ -2874,6 +3420,38 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                     setLessonForm((prev) => ({
                       ...prev,
                       duration_minutes: e.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <label style={styles.field}>
+                <span>Roll — Boys</span>
+                <input
+                  type="number"
+                  min={0}
+                  style={styles.control}
+                  value={lessonForm.roll_boys}
+                  onChange={(e) =>
+                    setLessonForm((prev) => ({
+                      ...prev,
+                      roll_boys: e.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <label style={styles.field}>
+                <span>Roll — Girls</span>
+                <input
+                  type="number"
+                  min={0}
+                  style={styles.control}
+                  value={lessonForm.roll_girls}
+                  onChange={(e) =>
+                    setLessonForm((prev) => ({
+                      ...prev,
+                      roll_girls: e.target.value,
                     }))
                   }
                 />
@@ -2897,7 +3475,37 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             </label>
 
             <label style={styles.field}>
-              <span>Introduction / Key Inquiry Question(s)</span>
+              <span>Key Inquiry Question</span>
+              <textarea
+                rows={2}
+                style={styles.control}
+                value={lessonForm.key_inquiry_question}
+                onChange={(e) =>
+                  setLessonForm((prev) => ({
+                    ...prev,
+                    key_inquiry_question: e.target.value,
+                  }))
+                }
+              />
+            </label>
+
+            <label style={styles.field}>
+              <span>Learning Resources</span>
+              <textarea
+                rows={2}
+                style={styles.control}
+                value={lessonForm.learning_resources}
+                onChange={(e) =>
+                  setLessonForm((prev) => ({
+                    ...prev,
+                    learning_resources: e.target.value,
+                  }))
+                }
+              />
+            </label>
+
+            <label style={styles.field}>
+              <span>Introduction</span>
               <textarea
                 rows={2}
                 style={styles.control}
@@ -2911,35 +3519,99 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
               />
             </label>
 
-            <label style={styles.field}>
-              <span>Learning Experiences</span>
-              <textarea
-                rows={3}
-                style={styles.control}
-                value={lessonForm.lesson_development}
-                onChange={(e) =>
-                  setLessonForm((prev) => ({
-                    ...prev,
-                    lesson_development: e.target.value,
-                  }))
-                }
-              />
-            </label>
+            <div style={styles.grid}>
+              <label style={styles.field}>
+                <span>Lesson Development — Step 1</span>
+                <textarea
+                  rows={3}
+                  style={styles.control}
+                  value={lessonForm.step_1}
+                  onChange={(e) =>
+                    setLessonForm((prev) => ({
+                      ...prev,
+                      step_1: e.target.value,
+                    }))
+                  }
+                />
+              </label>
 
-            <label style={styles.field}>
-              <span>Conclusion, Reflection &amp; Learning Resources</span>
-              <textarea
-                rows={2}
-                style={styles.control}
-                value={lessonForm.conclusion_and_reflection}
-                onChange={(e) =>
-                  setLessonForm((prev) => ({
-                    ...prev,
-                    conclusion_and_reflection: e.target.value,
-                  }))
-                }
-              />
-            </label>
+              <label style={styles.field}>
+                <span>Lesson Development — Step 2</span>
+                <textarea
+                  rows={3}
+                  style={styles.control}
+                  value={lessonForm.step_2}
+                  onChange={(e) =>
+                    setLessonForm((prev) => ({
+                      ...prev,
+                      step_2: e.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <label style={styles.field}>
+                <span>Lesson Development — Step 3</span>
+                <textarea
+                  rows={3}
+                  style={styles.control}
+                  value={lessonForm.step_3}
+                  onChange={(e) =>
+                    setLessonForm((prev) => ({
+                      ...prev,
+                      step_3: e.target.value,
+                    }))
+                  }
+                />
+              </label>
+            </div>
+
+            <div style={styles.grid}>
+              <label style={styles.field}>
+                <span>Conclusion</span>
+                <textarea
+                  rows={2}
+                  style={styles.control}
+                  value={lessonForm.conclusion}
+                  onChange={(e) =>
+                    setLessonForm((prev) => ({
+                      ...prev,
+                      conclusion: e.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <label style={styles.field}>
+                <span>Extended Activity</span>
+                <textarea
+                  rows={2}
+                  style={styles.control}
+                  value={lessonForm.extended_activity}
+                  onChange={(e) =>
+                    setLessonForm((prev) => ({
+                      ...prev,
+                      extended_activity: e.target.value,
+                    }))
+                  }
+                />
+              </label>
+
+              <label style={styles.field}>
+                <span>Reflection</span>
+                <textarea
+                  rows={2}
+                  style={styles.control}
+                  value={lessonForm.reflection}
+                  onChange={(e) =>
+                    setLessonForm((prev) => ({
+                      ...prev,
+                      reflection: e.target.value,
+                    }))
+                  }
+                />
+              </label>
+            </div>
 
             <div>
               <button
@@ -2980,7 +3652,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                     style={styles.secondaryBtn}
                     onClick={handlePrintLessonPlans}
                   >
-                    Print Lesson Plans
+                    Print All Lesson Plans
                   </button>
                 </div>
               )}
@@ -2991,34 +3663,60 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
               </p>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {lessonPlans.map((plan) => (
-                  <div
-                    key={plan.id}
-                    style={{
-                      padding: 12,
-                      border: "1px solid #e2e8f0",
-                      borderRadius: 10,
-                      background: "#f8fafc",
-                      fontSize: 13,
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 12,
-                    }}
-                  >
-                    <div style={{ whiteSpace: "pre-line" }}>
-                      <strong>{plan.lesson_date}</strong> -{" "}
-                      {plan.learning_objectives}
-                    </div>
-                    <button
-                      type="button"
-                      style={styles.dangerBtn}
-                      onClick={() => handleDeleteLessonPlan(plan.id)}
+                {lessonPlans.map((plan) => {
+                  const model = buildNormalizedLessonPlanModel(plan);
+                  return (
+                    <div
+                      key={plan.id}
+                      style={{
+                        padding: 12,
+                        border: "1px solid #e2e8f0",
+                        borderRadius: 10,
+                        background: "#f8fafc",
+                        fontSize: 13,
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "flex-start",
+                        gap: 12,
+                        flexWrap: "wrap",
+                      }}
                     >
-                      Delete
-                    </button>
-                  </div>
-                ))}
+                      <div style={{ whiteSpace: "pre-line", flex: "1 1 420px" }}>
+                        <strong>
+                          {model.date} ({model.time}) — {model.subStrand}
+                        </strong>
+                        {"\n"}
+                        {plan.learning_objectives}
+                      </div>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          style={styles.secondaryBtn}
+                          disabled={exportingLessonId === plan.id}
+                          onClick={() => handleExportLessonPlanDocx(plan)}
+                        >
+                          {exportingLessonId === plan.id
+                            ? "Exporting..."
+                            : "Export Word (.docx)"}
+                        </button>
+                        <button
+                          type="button"
+                          style={styles.secondaryBtn}
+                          onClick={() => handlePrintSingleLessonPlan(plan)}
+                        >
+                          Print
+                        </button>
+                        <button
+                          type="button"
+                          style={styles.dangerBtn}
+                          onClick={() => handleDeleteLessonPlan(plan.id)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
