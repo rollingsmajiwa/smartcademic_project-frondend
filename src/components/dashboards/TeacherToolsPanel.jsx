@@ -852,6 +852,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   const [teacherGender, setTeacherGender] = useState("");
   const [planTitle, setPlanTitle] = useState("");
   const [exportingDocx, setExportingDocx] = useState(false);
+  const [exportingRecordsDocx, setExportingRecordsDocx] = useState(false);
   const [exportingLessonId, setExportingLessonId] = useState(null);
 
   const [areas, setAreas] = useState([]);
@@ -2420,6 +2421,65 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     }
   }
 
+  async function handleExportRecordsDocx() {
+    if (!recordsOfWork.length) {
+      showNotice("error", "No records of work available to export as Word.");
+      return;
+    }
+    setExportingRecordsDocx(true);
+    try {
+      const params = new URLSearchParams();
+      if (selectedClassroomId) params.set("classroom", String(selectedClassroomId));
+      if (selectedAreaId) params.set("area", String(selectedAreaId));
+      if (currentArea?.name) params.set("area_name", currentArea.name);
+      if (selectedGrade) params.set("grade_label", selectedGrade);
+      if (academicYear) params.set("academic_year", String(academicYear));
+      if (term) params.set("term", term);
+      if (schoolName.trim()) params.set("school_name", schoolName.trim());
+      if (teacherName.trim()) params.set("teacher_name", teacherName.trim());
+      if (tscNumber.trim()) params.set("tsc_number", tscNumber.trim());
+      if (planTitle.trim()) params.set("title", planTitle.trim());
+
+      const query = params.toString() ? `?${params.toString()}` : "";
+      const res = await fetch(
+        `${apiBase}/tools/records-of-work/export-docx/${query}`,
+        {
+          method: "GET",
+          headers: { ...getAuthHeaders(false) },
+        }
+      );
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(
+          errData.detail || `Records of Work .docx export failed (${res.status})`
+        );
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const slug = (
+        planTitle.trim() ||
+        `records-of-work-${selectedGrade}-${currentArea?.name || "area"}-${term}-${academicYear}`
+      )
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+      link.href = url;
+      link.setAttribute("download", `${slug || "records-of-work"}.docx`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      showNotice("success", "Exported Records of Work as a Word document (.docx).");
+    } catch (err) {
+      showNotice("error", `Records of Work Word export error: ${err.message}`);
+    } finally {
+      setExportingRecordsDocx(false);
+    }
+  }
+
   function handleExportRecordsCsv() {
     if (!recordsOfWork.length) {
       showNotice("error", "No records of work to export.");
@@ -3836,13 +3896,30 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                 Logged Records of Work ({recordsOfWork.length})
               </h3>
               {recordsOfWork.length > 0 && (
-                <button
-                  type="button"
-                  style={styles.secondaryBtn}
-                  onClick={handleExportRecordsCsv}
-                >
-                  Export CSV
-                </button>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    style={{
+                      ...styles.primaryBtn,
+                      padding: "8px 14px",
+                      fontSize: 12,
+                      opacity: exportingRecordsDocx ? 0.65 : 1,
+                    }}
+                    disabled={exportingRecordsDocx}
+                    onClick={handleExportRecordsDocx}
+                  >
+                    {exportingRecordsDocx
+                      ? "Exporting .docx..."
+                      : "Export Word (.docx)"}
+                  </button>
+                  <button
+                    type="button"
+                    style={styles.secondaryBtn}
+                    onClick={handleExportRecordsCsv}
+                  >
+                    Export CSV
+                  </button>
+                </div>
               )}
             </div>
             {recordsOfWork.length === 0 ? (
