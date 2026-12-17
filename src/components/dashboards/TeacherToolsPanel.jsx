@@ -2561,6 +2561,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             ? `Outcomes addressed: ${formatSampleOutcomes(chosenSub.learning_outcomes, chosenSub.clean_title, currentArea?.name)}`
             : ""),
         area_name: currentArea.name,
+        term,
+        academic_year: Number(academicYear),
         grade_label: selectedGrade,
       };
       if (selectedAreaId) {
