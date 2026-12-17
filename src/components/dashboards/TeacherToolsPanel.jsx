@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import ExportButtons from "./ExportButtons";
 
 const CBC_RATINGS = [
   { code: "EE", label: "Exceeding Expectations" },
@@ -2839,6 +2840,13 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     }
   }
 
+  const exportParams = {
+    classroom: selectedClassroomId, area: selectedAreaId, term,
+    academic_year: academicYear, grade_label: selectedGrade,
+    area_name: currentArea?.name, school_name: schoolName,
+    teacher_name: teacherName, tsc_number: tscNumber, title: planTitle,
+  };
+
   if (loadingCatalog) {
     return (
       <div style={styles.page}>
@@ -4053,6 +4061,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                             ? "Exporting..."
                             : "Export Word (.docx)"}
                         </button>
+                        <ExportButtons base={`${apiBase}/tools/lesson-plans/${plan.id}`} name="lesson-plan" showPrint={false}
+                          params={{ school_name: schoolName, teacher_name: teacherName, tsc_number: tscNumber }} />
                         <button
                           type="button"
                           style={styles.secondaryBtn}
@@ -4191,6 +4201,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
               </h3>
               {recordsOfWork.length > 0 && (
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <ExportButtons base={`${apiBase}/tools/records-of-work`} name="records-of-work" params={exportParams} />
                   <button
                     type="button"
                     style={{
@@ -4339,6 +4350,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                 >
                   Clear Scores
                 </button>
+                <ExportButtons base={`${apiBase}/tools/learner-progress`} name="learner-progress"
+                  params={{ ...exportParams, sub_strand: progressSubStrandId }} />
                 <button
                   type="button"
                   style={{
