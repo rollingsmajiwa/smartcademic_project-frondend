@@ -39,7 +39,7 @@ const ROLE_MENUS = {
     { id: 'analytics', label: 'Class Analytics', icon: BarChart3 },
     { id: 'reports', label: 'Report Forms', icon: Award },
     { id: 'attendance', label: 'Geo Attendance', icon: MapPin },
-    { id: 'workers', label: 'Worker Portal', icon: HardHat },
+    
   ],
   student: [
     { id: 'home', label: 'Home', icon: Home },
