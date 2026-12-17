@@ -192,6 +192,24 @@ function normalizeSchemeEntriesPostBreak(rawEntries = [], currentTerm = "T1") {
   });
 }
 
+function extractOutcomeItems(raw) {
+  return String(raw || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line &&
+        !/^by the end of (?:the\s+)?(?:lesson|sub[\s-]*strand)\b/i.test(line)
+    )
+    .map((line) =>
+      line
+        .replace(/^(?:[a-z]|[1-9])[.)]\s*/i, "")
+        .trim()
+        .replace(/[,;.]+$/, "")
+    )
+    .filter(Boolean);
+}
+
 function formatSampleOutcomes(raw, subStrandTitle, areaName) {
   const header = "By the end of the sub strand, the learner should be able to:";
   const topic =
@@ -201,22 +219,7 @@ function formatSampleOutcomes(raw, subStrandTitle, areaName) {
     stripCurriculumNumbering(areaName) ||
     "the sub strand";
 
-  const lines = String(raw || "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(
-      (line) =>
-        line &&
-        !/^by the end of (?:the\s+)?(?:lesson|sub[\s-]*strand)\b/i.test(line)
-    );
-
-  const parsedItems = lines
-    .map((line) => {
-      const match = line.match(/^(?:[a-z]|[1-9])[.)]\s*(.+)$/i);
-      return (match ? match[1] : line).trim().replace(/[,;.]+$/, "");
-    })
-    .filter(Boolean)
-    .slice(0, 3);
+  const parsedItems = extractOutcomeItems(raw).slice(0, 3);
 
   const fallbacks = [
     `identify key concepts and features of ${topic}`,
@@ -240,24 +243,9 @@ function formatSampleOutcomes(raw, subStrandTitle, areaName) {
 
 function formatNumberedLessonPlanOutcomes(raw, topic) {
   const cleanTopic = stripCurriculumNumbering(topic) || "the sub strand";
-  const lines = String(raw || "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(
-      (line) =>
-        line &&
-        !/^by the end of (?:the\s+)?(?:lesson|sub[\s-]*strand)\b/i.test(line)
-    );
-
-  const parsed = lines
-    .map((line) => {
-      const m = line.match(/^(?:[a-z]|[1-9])[.)]\s*(.+)$/i);
-      const item = (m ? m[1] : line).trim().replace(/[,;.]+$/, "");
-      if (!item) return "";
-      return item.charAt(0).toUpperCase() + item.slice(1) + ".";
-    })
-    .filter(Boolean)
-    .slice(0, 3);
+  const parsed = extractOutcomeItems(raw)
+    .slice(0, 3)
+    .map((item) => item.charAt(0).toUpperCase() + item.slice(1) + ".");
 
   const defaults = [
     `Identify and explain key concepts of ${cleanTopic}.`,
@@ -439,6 +427,21 @@ function getAuthHeaders(includeJson = true) {
   return headers;
 }
 
+function formatApiErrorMessage(data, status) {
+  if (!data) return `Request failed (${status})`;
+  if (typeof data === "string") return data;
+  if (data.detail) return String(data.detail);
+  if (data.error) return String(data.error);
+  if (typeof data === "object") {
+    const parts = Object.entries(data).map(([key, val]) => {
+      const text = Array.isArray(val) ? val.join(", ") : String(val);
+      return `${key}: ${text}`;
+    });
+    if (parts.length) return parts.join(" | ");
+  }
+  return `Request failed (${status})`;
+}
+
 async function apiRequest(url, options = {}) {
   const res = await fetch(url, {
     ...options,
@@ -452,12 +455,7 @@ async function apiRequest(url, options = {}) {
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const message =
-      data.detail ||
-      data.error ||
-      (typeof data === "string" ? data : JSON.stringify(data)) ||
-      `Request failed (${res.status})`;
-    throw new Error(message);
+    throw new Error(formatApiErrorMessage(data, res.status));
   }
   return data;
 }
@@ -541,7 +539,7 @@ function downloadCsvFile(filename, rows) {
   link.setAttribute("download", filename);
   document.body.appendChild(link);
   link.click();
-  document.body.removeChild(link);
+  link.remove();
   URL.revokeObjectURL(url);
 }
 
@@ -866,6 +864,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   const [tscNumber, setTscNumber] = useState("");
   const [teacherGender, setTeacherGender] = useState("");
   const [planTitle, setPlanTitle] = useState("");
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [exportingDocx, setExportingDocx] = useState(false);
   const [exportingRecordsDocx, setExportingRecordsDocx] = useState(false);
   const [exportingProgressDocx, setExportingProgressDocx] = useState(false);
@@ -946,6 +945,28 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
 
   function showNotice(type, text) {
     setBanner({ type, text });
+  }
+
+  async function refreshWorkflowItems(areaId, classId, yearVal, termVal) {
+    if (!areaId) return;
+    const params = new URLSearchParams({
+      area: String(areaId),
+      academic_year: String(yearVal),
+      term: String(termVal),
+    });
+    if (classId) params.set("classroom", String(classId));
+
+    const [plansRes, rowRes] = await Promise.all([
+      apiRequest(`${apiBase}/tools/lesson-plans/?${params.toString()}`).catch(
+        () => []
+      ),
+      apiRequest(`${apiBase}/tools/records-of-work/?${params.toString()}`).catch(
+        () => []
+      ),
+    ]);
+
+    setLessonPlans(Array.isArray(plansRes) ? plansRes : plansRes.results || []);
+    setRecordsOfWork(Array.isArray(rowRes) ? rowRes : rowRes.results || []);
   }
 
   useEffect(() => {
@@ -1330,7 +1351,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
           grade_label: selectedGrade,
           sub_strand: chosenSub ? Number(chosenSub.id) : null,
           duration_minutes: Number(lessonForm.duration_minutes) || 40,
-          school_name: schoolName,
+          school_name: schoolName.trim(),
           lesson_date: lessonForm.lesson_date,
           time_slot: lessonForm.time_slot,
           academic_year: Number(academicYear),
@@ -1359,37 +1380,39 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         const nonFormalNote = chosenSub?.non_formal_activities
           ? `\nNon-formal activity: ${chosenSub.non_formal_activities}`
           : "";
-        const mergedExtended = `${d.extended_activity || prev.extended_activity || ""}${nonFormalNote}`.trim();
 
-        setLessonForm((prev) => ({
-          ...prev,
-          sub_strand_id: chosenSub ? String(chosenSub.id) : prev.sub_strand_id,
-          strand_title:
-            d.strand || prev.strand_title || chosenSub?.strand_title || "",
-          sub_strand_title: topicLabel,
-          learning_objectives: formattedOutcomes,
-          key_inquiry_question:
-            d.key_inquiry_question || prev.key_inquiry_question,
-          learning_resources:
-            d.learning_resources ||
-            chosenSub?.suggested_resources ||
-            prev.learning_resources,
-          introduction: d.introduction || prev.introduction,
-          step_1: steps.step1,
-          step_2: steps.step2,
-          step_3: steps.step3,
-          lesson_development: combinedDev,
-          conclusion: d.conclusion || prev.conclusion,
-          extended_activity: mergedExtended,
-          reflection: d.reflection ?? prev.reflection ?? "",
-          conclusion_and_reflection:
-            d.conclusion_and_reflection ||
-            `Conclusion:\n${d.conclusion || prev.conclusion}\n\nExtended Activity:\n${mergedExtended}`,
-          resources_and_notes:
-            d.learning_resources ||
-            chosenSub?.suggested_resources ||
-            prev.resources_and_notes,
-        }));
+        setLessonForm((prev) => {
+          const mergedExtended = `${d.extended_activity || prev.extended_activity || ""}${nonFormalNote}`.trim();
+          return {
+            ...prev,
+            sub_strand_id: chosenSub ? String(chosenSub.id) : prev.sub_strand_id,
+            strand_title:
+              d.strand || prev.strand_title || chosenSub?.strand_title || "",
+            sub_strand_title: topicLabel,
+            learning_objectives: formattedOutcomes,
+            key_inquiry_question:
+              d.key_inquiry_question || prev.key_inquiry_question,
+            learning_resources:
+              d.learning_resources ||
+              chosenSub?.suggested_resources ||
+              prev.learning_resources,
+            introduction: d.introduction || prev.introduction,
+            step_1: steps.step1,
+            step_2: steps.step2,
+            step_3: steps.step3,
+            lesson_development: combinedDev,
+            conclusion: d.conclusion || prev.conclusion,
+            extended_activity: mergedExtended,
+            reflection: d.reflection ?? prev.reflection ?? "",
+            conclusion_and_reflection:
+              d.conclusion_and_reflection ||
+              `Conclusion:\n${d.conclusion || prev.conclusion}\n\nExtended Activity:\n${mergedExtended}`,
+            resources_and_notes:
+              d.learning_resources ||
+              chosenSub?.suggested_resources ||
+              prev.resources_and_notes,
+          };
+        });
         showNotice(
           "success",
           res.ai_assisted
@@ -1578,6 +1601,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         lessons_per_week: Number(schemeForm.lessons_per_week) || 4,
         area_name: currentArea.name,
         grade_label: selectedGrade,
+        school_name: schoolName.trim(),
+        teacher_gender: teacherGender.trim(),
       };
       if (selectedAreaId) {
         payload.area = Number(selectedAreaId);
@@ -1593,6 +1618,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         created,
         ...prev.filter((s) => s.id !== created.id),
       ]);
+      const resolvedAreaId =
+        created.area || (selectedAreaId ? Number(selectedAreaId) : null);
       if (created.area && !selectedAreaId) {
         setAreas((prev) => {
           if (prev.some((a) => a.id === created.area)) return prev;
@@ -1609,6 +1636,14 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         });
         setSelectedAreaKey(`db:${created.area}`);
       }
+      if (resolvedAreaId) {
+        await refreshWorkflowItems(
+          resolvedAreaId,
+          selectedClassroomId,
+          academicYear,
+          term
+        );
+      }
       showNotice(
         "success",
         `Generated scheme${planTitle ? ` "${planTitle}"` : ""} with calendar breaks applied.`
@@ -1622,7 +1657,9 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
 
   function getEntryRowValues(entry, lastStrandRef) {
     const isOpeningRev =
-      Number(entry.week_number) === 1 && Number(entry.lesson_number) === 1;
+      String(term || "").toUpperCase() === "T1" &&
+      Number(entry.week_number) === 1 &&
+      Number(entry.lesson_number) === 1;
     const matchedSub =
       typeof entry.sub_strand === "object"
         ? entry.sub_strand
@@ -1735,6 +1772,15 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
   }
 
   async function handleSaveEntryEdit(entryId) {
+    const outcomeItems = extractOutcomeItems(entryDraft.specific_learning_outcomes);
+    if (outcomeItems.length > 3) {
+      showNotice(
+        "error",
+        "KSA validation requires at most 3 learning outcomes (Knowledge, Skill, Attitude) per entry."
+      );
+      return;
+    }
+
     setSavingEntryId(entryId);
     const normalizedDraft = {
       ...entryDraft,
@@ -1764,6 +1810,14 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         };
       });
       setEditingEntryId(null);
+      if (selectedAreaId) {
+        await refreshWorkflowItems(
+          selectedAreaId,
+          selectedClassroomId,
+          academicYear,
+          term
+        );
+      }
       showNotice("success", "Updated scheme entry.");
     } catch (err) {
       showNotice("error", `Could not update scheme entry: ${err.message}`);
@@ -1790,8 +1844,70 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
         method: "PATCH",
         body: JSON.stringify({ reflection: reflectionValue }),
       });
+      if (selectedAreaId) {
+        await refreshWorkflowItems(
+          selectedAreaId,
+          selectedClassroomId,
+          academicYear,
+          term
+        );
+      }
     } catch {
       // Retain local reflection input
+    }
+  }
+
+  async function handleExportSchemePdf() {
+    if (!activeScheme?.id) {
+      showNotice("error", "No generated scheme available to export as PDF.");
+      return;
+    }
+    setExportingPdf(true);
+    try {
+      const params = new URLSearchParams();
+      if (schoolName.trim()) params.set("school_name", schoolName.trim());
+      if (teacherName.trim()) params.set("teacher_name", teacherName.trim());
+      if (tscNumber.trim()) params.set("tsc_number", tscNumber.trim());
+      if (teacherGender.trim()) params.set("gender", teacherGender.trim());
+      if (planTitle.trim()) params.set("title", planTitle.trim());
+      const query = params.toString() ? `?${params.toString()}` : "";
+
+      const res = await fetch(
+        `${apiBase}/tools/schemes/${activeScheme.id}/export-pdf/${query}`,
+        {
+          method: "GET",
+          headers: { ...getAuthHeaders(false) },
+        }
+      );
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(
+          errData.detail || `PDF export failed (${res.status})`
+        );
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const slug = (
+        planTitle.trim() ||
+        `${selectedGrade}-${currentArea?.name || "scheme"}-${term}-${academicYear}`
+      )
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+      link.href = url;
+      link.setAttribute("download", `${slug || "scheme-of-work"}.pdf`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      showNotice("success", "Exported Scheme of Work as PDF.");
+    } catch (err) {
+      showNotice("error", `PDF export error: ${err.message}`);
+    } finally {
+      setExportingPdf(false);
     }
   }
 
@@ -1908,10 +2024,10 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     const title = planTitle.trim() || "SCHEME OF WORK TEMPLATE";
     const termRoman =
       term === "T1" ? "I" : term === "T2" ? "II" : term === "T3" ? "III" : term;
-    const schoolVal = schoolName.trim() || ".................................";
-    const teacherVal = teacherName.trim() || ".................................";
-    const tscVal = tscNumber.trim() || "......................";
-    const genderVal = teacherGender.trim() || "......................";
+    const schoolVal = schoolName.trim();
+    const teacherVal = teacherName.trim();
+    const tscVal = tscNumber.trim();
+    const genderVal = teacherGender.trim();
 
     const subtitleHtml = `
       <span>SCHOOL: ${escapeHtml(schoolVal)}</span>
@@ -2030,10 +2146,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
     const total = Number(plan.roll_total ?? boys + girls) || boys + girls;
 
     return {
-      school:
-        plan.school_name ||
-        schoolName.trim() ||
-        "........................................",
+      school: plan.school_name || schoolName.trim(),
       date: formatDisplayDate(plan.lesson_date || todayStr),
       learningArea: plan.area_name || currentArea?.name || "Learning Area",
       time:
@@ -2043,11 +2156,8 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
       year: String(plan.academic_year || academicYear),
       grade: extractGradeNumber(plan.grade_label || selectedGrade),
       term: formatTermWord(plan.term || term),
-      teacherName:
-        plan.teacher_name ||
-        teacherName.trim() ||
-        "........................................",
-      tscNo: plan.tsc_number || tscNumber.trim() || "....................",
+      teacherName: plan.teacher_name || teacherName.trim(),
+      tscNo: plan.tsc_number || tscNumber.trim(),
       boys,
       girls,
       total,
@@ -2843,7 +2953,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             marginBottom: 10,
           }}
         >
-          Administrative &amp; Teacher&apos;s Details (Auto-Defaulted If Left Blank)
+          Administrative &amp; Teacher&apos;s Details
         </div>
         <div style={styles.grid}>
           <label style={styles.field}>
@@ -2851,7 +2961,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             <input
               type="text"
               style={styles.control}
-              placeholder="e.g. Bidii Junior School"
+              placeholder="School name"
               value={schoolName}
               onChange={(e) => setSchoolName(e.target.value)}
             />
@@ -2862,7 +2972,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             <input
               type="text"
               style={styles.control}
-              placeholder="e.g. Zakayo Bedi"
+              placeholder="Teacher name"
               value={teacherName}
               onChange={(e) => setTeacherName(e.target.value)}
             />
@@ -2873,7 +2983,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             <input
               type="text"
               style={styles.control}
-              placeholder="e.g. 123456"
+              placeholder="TSC number"
               value={tscNumber}
               onChange={(e) => setTscNumber(e.target.value)}
             />
@@ -2884,7 +2994,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             <input
               type="text"
               style={styles.control}
-              placeholder="e.g. Male / Female"
+              placeholder="Gender"
               value={teacherGender}
               onChange={(e) => setTeacherGender(e.target.value)}
             />
@@ -2895,7 +3005,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
             <input
               type="text"
               style={styles.control}
-              placeholder="SCHEME OF WORK TEMPLATE"
+              placeholder="Document title"
               value={planTitle}
               onChange={(e) => setPlanTitle(e.target.value)}
             />
@@ -3122,6 +3232,19 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                       ...styles.primaryBtn,
                       padding: "8px 14px",
                       fontSize: 12,
+                      opacity: exportingPdf ? 0.65 : 1,
+                    }}
+                    disabled={exportingPdf}
+                    onClick={handleExportSchemePdf}
+                  >
+                    {exportingPdf ? "Exporting PDF..." : "Export PDF"}
+                  </button>
+                  <button
+                    type="button"
+                    style={{
+                      ...styles.primaryBtn,
+                      padding: "8px 14px",
+                      fontSize: 12,
                       opacity: exportingDocx ? 0.65 : 1,
                     }}
                     disabled={exportingDocx}
@@ -3157,7 +3280,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                     color: "#000000",
                   }}
                 >
-                  {planTitle.trim() || "SCHEME OF WORK TEMPLATE"}
+                  {planTitle.trim()}
                 </div>
 
                 <table style={styles.detailsTable}>
@@ -3170,7 +3293,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                     <tr>
                       <td style={styles.detailsLabelTd}>School</td>
                       <td style={styles.detailsValueTd}>
-                        {schoolName.trim() || "................................."}
+                        {schoolName.trim()}
                       </td>
                     </tr>
                     <tr>
@@ -3196,12 +3319,9 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                     <tr style={{ background: "#f1f5f9" }}>
                       <td style={styles.detailsLabelTd}>Teacher&apos;s Details</td>
                       <td style={styles.detailsValueTd}>
-                        Name:{" "}
-                        {teacherName.trim() || "................................."}
-                        &nbsp;&nbsp;&nbsp;TSC:{" "}
-                        {tscNumber.trim() || "......................"}
-                        &nbsp;&nbsp;&nbsp;Gender:{" "}
-                        {teacherGender.trim() || "......................"}
+                        Name: {teacherName.trim()}
+                        &nbsp;&nbsp;&nbsp;TSC: {tscNumber.trim()}
+                        &nbsp;&nbsp;&nbsp;Gender: {teacherGender.trim()}
                       </td>
                     </tr>
                   </tbody>
@@ -3263,7 +3383,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                                 textAlign: "center",
                               }}
                             >
-                              {entry.break_label || "HALF TERM"}
+                              {entry.break_label}
                             </td>
                           </tr>
                         );
@@ -3517,7 +3637,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
               <div>
                 <strong style={{ fontSize: 15 }}>CBC Lesson Plan Builder</strong>
                 <div style={{ fontSize: 12, color: "#64748b" }}>
-                  School: {schoolName.trim() || "—"} • Grade:{" "}
+                  School: {schoolName.trim()} • Grade:{" "}
                   {extractGradeNumber(selectedGrade)} • Term:{" "}
                   {formatTermWord(term)} • Roll: {rollTotalDraft} (Boys:{" "}
                   {Number(lessonForm.roll_boys) || 0}, Girls:{" "}
@@ -3556,7 +3676,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                 <input
                   type="text"
                   style={styles.control}
-                  placeholder="e.g. Mixtures, Elements and Compounds"
+                  placeholder="Strand"
                   value={lessonForm.strand_title}
                   onChange={(e) =>
                     setLessonForm((prev) => ({
@@ -3588,7 +3708,7 @@ export default function TeacherToolsPanel({ apiBase = "/api/teachers" }) {
                 <input
                   type="text"
                   style={styles.control}
-                  placeholder="e.g. 12.00 - 12.40 pm"
+                  placeholder="12.00 - 12.40 pm"
                   value={lessonForm.time_slot}
                   onChange={(e) =>
                     setLessonForm((prev) => ({
